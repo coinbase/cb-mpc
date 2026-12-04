@@ -172,8 +172,10 @@ T& update_state(T& state, const std::vector<V>& v) {
 }
 template <class T, typename V>
 T& update_state(T& state, const V& v) {
-  buf_t buf = coinbase::convert(v);
-  return state.update(buf.data(), buf.size());
+  coinbase::converter_t c([&state](const_byte_ptr data, int size) { state.update(data, size); });
+  c.convert(const_cast<V&>(v));
+  cb_assert(!c.is_error());
+  return state;
 }
 
 template <class T, typename V>

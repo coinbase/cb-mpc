@@ -17,6 +17,8 @@ using coinbase::api::bip32_path_t;
 // The output `keyset_blob` is a versioned, opaque byte string that can be persisted
 // by the caller and used for refresh / derivation.
 //
+// Supported curves: `curve_id::p256`, `curve_id::secp256k1`.
+//
 // On error, `keyset_blob` is left empty.
 error_t dkg(const coinbase::api::job_2p_t& job, curve_id curve, buf_t& keyset_blob);
 

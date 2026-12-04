@@ -999,6 +999,161 @@ TEST(ApiEcdsaMpAc, SignRound3NullCurveElgComFromMaliciousPeerRejected) {
   EXPECT_EQ(sigs[0].size(), 0);
 }
 
+// P-256 keys sign with cb-DKLs. HLNR needs constant-time point addition, which the P-256
+// backend does not provide, so it must reject P-256 keys with E_BADARG before sending anything.
+TEST(ApiEcdsaMpP256, AdditiveSignsWithCbDklsAndRejectsHlnr) {
+  constexpr int n = 3;
+  auto peers = make_peers(n);
+  auto transports = make_transports(peers);
+  const std::vector<std::string_view> names = {"p0", "p1", "p2"};
+
+  std::vector<buf_t> keys(n);
+  std::vector<buf_t> sids(n);
+  std::vector<error_t> rvs;
+  run_mp(
+      peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), names, *transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::dkg_additive(job, curve_id::p256, keys[static_cast<size_t>(i)],
+                                                     sids[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+
+  buf_t pub;
+  ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(keys[0], pub), SUCCESS);
+  coinbase::crypto::ecc_point_t Q;
+  ASSERT_EQ(Q.from_bin(coinbase::crypto::curve_p256, pub), SUCCESS);
+  const coinbase::crypto::ecc_pub_key_t verify_key(Q);
+  const buf_t msg_hash = make_msg_hash32();
+
+  auto sign_default = [&](const std::vector<buf_t>& key_blobs) {
+    std::vector<buf_t> sigs(n);
+    run_mp(
+        peers,
+        [&](int i) {
+          job_mp_t job{static_cast<party_idx_t>(i), names, *transports[static_cast<size_t>(i)]};
+          return coinbase::api::ecdsa_mp::sign_additive(job, key_blobs[static_cast<size_t>(i)], msg_hash,
+                                                        /*sig_receiver=*/0, sigs[static_cast<size_t>(i)]);
+        },
+        rvs);
+    for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+    ASSERT_GT(sigs[0].size(), 0);
+    EXPECT_EQ(verify_key.verify(msg_hash, sigs[0]), SUCCESS);
+  };
+  sign_default(keys);
+
+  // Refresh keeps working on P-256, and the refreshed shares still sign.
+  std::vector<buf_t> new_keys(n);
+  std::vector<buf_t> refresh_sids(n);
+  run_mp(
+      peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), names, *transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::refresh_additive(
+            job, refresh_sids[static_cast<size_t>(i)], keys[static_cast<size_t>(i)], new_keys[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  sign_default(new_keys);
+
+  // HLNR rejects the P-256 key on every party, cleanly and without blocking.
+  std::vector<buf_t> hlnr_sigs(n, buf_t(mem_t::from_string("stale")));
+  run_mp(
+      peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), names, *transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::sign_additive_using_protocol(
+            job, keys[static_cast<size_t>(i)], msg_hash, /*sig_receiver=*/0,
+            coinbase::api::ecdsa_mp::signing_protocol::hlnr, hlnr_sigs[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) EXPECT_EQ(rv, E_BADARG);
+  for (const auto& sig : hlnr_sigs) EXPECT_TRUE(sig.empty());
+
+  // The rejection happens before any message: a transport that fails every send would
+  // otherwise turn the error into E_GENERAL.
+  failing_transport_t no_network;
+  job_mp_t job{0, names, no_network};
+  buf_t sig;
+  EXPECT_EQ(coinbase::api::ecdsa_mp::sign_additive_using_protocol(job, keys[0], msg_hash, 0,
+                                                                  coinbase::api::ecdsa_mp::signing_protocol::hlnr, sig),
+            E_BADARG);
+  EXPECT_TRUE(sig.empty());
+}
+
+TEST(ApiEcdsaMpP256, AcSignsWithCbDklsAndRejectsHlnr) {
+  constexpr int n = 3;
+  auto peers = make_peers(n);
+  auto transports = make_transports(peers);
+  const std::vector<std::string> names = {"p0", "p1", "p2"};
+  const std::vector<std::string_view> name_views(names.begin(), names.end());
+  const coinbase::api::access_structure_t ac =
+      coinbase::api::access_structure_t::Threshold(2, {
+                                                          coinbase::api::access_structure_t::leaf(names[0]),
+                                                          coinbase::api::access_structure_t::leaf(names[1]),
+                                                          coinbase::api::access_structure_t::leaf(names[2]),
+                                                      });
+  const std::vector<std::string_view> quorum = {name_views[0], name_views[1]};
+
+  std::vector<buf_t> keys(n);
+  std::vector<buf_t> sids(n);
+  std::vector<error_t> rvs;
+  run_mp(
+      peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), name_views, *transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::dkg_ac(job, curve_id::p256, sids[static_cast<size_t>(i)], ac, quorum,
+                                               keys[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+
+  buf_t pub;
+  ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(keys[0], pub), SUCCESS);
+  coinbase::crypto::ecc_point_t Q;
+  ASSERT_EQ(Q.from_bin(coinbase::crypto::curve_p256, pub), SUCCESS);
+  const coinbase::crypto::ecc_pub_key_t verify_key(Q);
+  const buf_t msg_hash = make_msg_hash32();
+
+  std::vector<std::shared_ptr<mpc_net_context_t>> sign_peers = {peers[0], peers[1]};
+  std::vector<std::shared_ptr<local_api_transport_t>> sign_transports = {transports[0], transports[1]};
+
+  std::vector<buf_t> sigs(2);
+  run_mp(
+      sign_peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), quorum, *sign_transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::sign_ac(job, keys[static_cast<size_t>(i)], ac, msg_hash,
+                                                /*sig_receiver=*/0, sigs[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  ASSERT_GT(sigs[0].size(), 0);
+  EXPECT_EQ(verify_key.verify(msg_hash, sigs[0]), SUCCESS);
+
+  std::vector<buf_t> hlnr_sigs(2, buf_t(mem_t::from_string("stale")));
+  run_mp(
+      sign_peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), quorum, *sign_transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::sign_ac_using_protocol(
+            job, keys[static_cast<size_t>(i)], ac, msg_hash,
+            /*sig_receiver=*/0, coinbase::api::ecdsa_mp::signing_protocol::hlnr, hlnr_sigs[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) EXPECT_EQ(rv, E_BADARG);
+  for (const auto& sig : hlnr_sigs) EXPECT_TRUE(sig.empty());
+
+  failing_transport_t no_network;
+  job_mp_t job{0, quorum, no_network};
+  buf_t sig;
+  EXPECT_EQ(coinbase::api::ecdsa_mp::sign_ac_using_protocol(job, keys[0], ac, msg_hash, 0,
+                                                            coinbase::api::ecdsa_mp::signing_protocol::hlnr, sig),
+            E_BADARG);
+  EXPECT_TRUE(sig.empty());
+}
+
 // ------------ Disclaimer: All the following tests have been generated by AI ------------
 
 #include <cstring>

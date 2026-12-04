@@ -21,6 +21,13 @@ namespace coinbase::mpc::ecdsampc {
 error_t sign_hlnr(job_mp_t& job, key_t& key, mem_t msg, const party_idx_t sig_receiver,
                   const std::vector<std::vector<int>>& ot_role_map, buf_t& sig) {
   sig.free();
+
+  // HLNR computes ElGamal commitments on secret values, which requires constant-time point
+  // addition. Curves on the generic OpenSSL backend (e.g. P-256) do not provide it, so reject
+  // them here, before any message is sent, instead of failing an assertion mid-protocol and
+  // leaving peers blocked. cb-DKLs does not have this requirement.
+  if (key.curve.ct_add_support() == crypto::ct_add_support_e::None)
+    return coinbase::error(E_BADARG, "HLNR signing does not support this curve; use cb-DKLs");
   error_t rv = UNINITIALIZED_ERROR;
 
   int peers_count = job.get_n_parties();

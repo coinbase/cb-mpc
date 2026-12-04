@@ -26,6 +26,12 @@
 namespace coinbase::api::ecdsa_mp {
 
 // Stable public protocol selector. Numeric values are part of the C ABI.
+//
+// Curve support:
+// - `cb_dkls`: `curve_id::p256` and `curve_id::secp256k1`.
+// - `hlnr`: `curve_id::secp256k1` only. HLNR needs constant-time elliptic-curve point
+//   addition, which the P-256 backend does not provide. Selecting `hlnr` with a P-256 key
+//   returns `E_BADARG` on every party before any protocol message is sent.
 enum class signing_protocol : uint32_t {
   cb_dkls = 1,
   hlnr = 2,
@@ -36,7 +42,8 @@ enum class signing_protocol : uint32_t {
 // The output `key_blob` is a versioned, opaque byte string that can be persisted
 // by the caller and used in other API calls.
 //
-// Supported curves: `curve_id::p256`, `curve_id::secp256k1`.
+// Supported curves: `curve_id::p256`, `curve_id::secp256k1`. P-256 keys can sign only
+// with the cb-DKLs signer (see `signing_protocol`).
 error_t dkg_additive(const job_mp_t& job, curve_id curve, buf_t& key_blob, buf_t& sid);
 
 // Run the multi-party key generation protocol with a general access
@@ -53,7 +60,8 @@ error_t dkg_additive(const job_mp_t& job, curve_id curve, buf_t& key_blob, buf_t
 // - `sid` receives the session id derived by the protocol. Any previous
 //   contents are discarded.
 //
-// Supported curves: `curve_id::p256`, `curve_id::secp256k1`.
+// Supported curves: `curve_id::p256`, `curve_id::secp256k1`. P-256 keys can sign only
+// with the cb-DKLs signer (see `signing_protocol`).
 error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_structure_t& access_structure,
                const std::vector<std::string_view>& quorum_party_names, buf_t& key_blob);
 
@@ -98,6 +106,8 @@ error_t refresh_ac(const job_mp_t& job, buf_t& sid, mem_t key_blob, const access
 // party.
 // `sid`, `new_key_blob`, and the storage referenced by `old_key_blob` must not
 // overlap. On overlap, the function returns `E_BADARG` without modifying either output.
+//
+// Supported curves: `curve_id::p256`, `curve_id::secp256k1`.
 error_t change_ac(const job_mp_t& job, curve_id curve, buf_t& sid, mem_t old_key_blob,
                   const access_structure_t& old_access_structure, const access_structure_t& new_access_structure,
                   const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob);
@@ -118,6 +128,9 @@ error_t sign_additive(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_
 // must select the same protocol before the MPC call begins; there is no in-protocol
 // negotiation or fallback. Key blobs are protocol-neutral, so the same blob works with
 // either protocol.
+//
+// `signing_protocol::hlnr` supports only secp256k1 keys; with a P-256 key it returns
+// `E_BADARG` without starting the MPC protocol.
 //
 // `sig_der` is cleared on entry and stays empty on any error. The signature is returned
 // only on `sig_receiver`; on other parties, `sig_der` may be left empty on success.
@@ -145,7 +158,8 @@ error_t sign_ac(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t
 //
 // Behaves like `sign_ac()`, except that the signing protocol is chosen by `protocol`
 // instead of defaulting to cb-DKLs. Protocol selection rules and `sig_der` semantics are
-// the same as for `sign_additive_using_protocol()`.
+// the same as for `sign_additive_using_protocol()`, including the
+// secp256k1-only restriction for `signing_protocol::hlnr`.
 error_t sign_ac_using_protocol(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t& access_structure,
                                mem_t msg, party_idx_t sig_receiver, signing_protocol protocol, buf_t& sig_der);
 

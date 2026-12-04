@@ -6,6 +6,7 @@
 #include <cbmpc/internal/zk/small_primes.h>
 #include <cbmpc/internal/zk/zk_ec.h>
 #include <cbmpc/internal/zk/zk_paillier.h>
+#include <cbmpc/internal/zk/zk_pedersen.h>
 #include <cbmpc/internal/zk/zk_unknown_order.h>
 
 #include "utils/data/zk_completeness.h"
@@ -119,6 +120,14 @@ TEST_3RZK_COMPLETENESS(ZK_PaillierPedersenEqualInteractive, new test_i3rzk_paill
 TEST_NIZK_COMPLETENESS(ZK_PaillierRangeExpSlack, new test_nizk_paillier_range_exp_slack());
 TEST_NIZK_COMPLETENESS_CURVES(ZK_PDL, test_nizk_pdl);
 TEST_NIZK_COMPLETENESS(ZK_UnknownOrderDL, new test_unknown_order_dl());
+
+TEST(ZK_RangePedersen, SquareRootsAreInCommitmentSubgroup) {
+  const auto& params = coinbase::zk::pedersen_commitment_params_t::get();
+  EXPECT_EQ(params.p.mul(params.sqrt_g, params.sqrt_g), params.g);
+  EXPECT_EQ(params.p.mul(params.sqrt_h, params.sqrt_h), params.h);
+  EXPECT_OK(params.check_safe_prime_subgroup(params.sqrt_g));
+  EXPECT_OK(params.check_safe_prime_subgroup(params.sqrt_h));
+}
 
 TEST(ZKVerifierRejection, UCDLRejectsMalformedAndOutOfRangeTranscripts) {
   dylog_disable_scope_t no_log_err;

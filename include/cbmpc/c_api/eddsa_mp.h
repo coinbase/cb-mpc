@@ -100,6 +100,8 @@ cbmpc_error_t cbmpc_eddsa_mp_refresh_ac(const cbmpc_mp_job_t* job, cmem_t sid_in
 // On success, both outputs are library-owned allocations and must be freed with
 // `cbmpc_cmem_free(...)`. For distinct, non-null output pointers, other failures
 // set both outputs to `{NULL, 0}`.
+//
+// Supported curves: `CBMPC_CURVE_ED25519`.
 cbmpc_error_t cbmpc_eddsa_mp_change_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curve, cmem_t old_ac_key_blob,
                                        const cbmpc_access_structure_t* old_access_structure,
                                        const cbmpc_access_structure_t* new_access_structure,

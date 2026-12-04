@@ -762,7 +762,7 @@ void ecc_point_t::convert_fixed_curve(coinbase::converter_t& converter, ecurve_t
   if (converter.is_write()) {
     if (!converter.is_calc_size()) {
       cb_assert(get_curve() == curve);
-      to_compressed_bin(converter.current());
+      to_compressed_bin(converter.reserve(n));
     }
   } else {
     error_t rv = UNINITIALIZED_ERROR;

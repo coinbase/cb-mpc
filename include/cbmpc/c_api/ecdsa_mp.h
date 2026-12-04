@@ -22,6 +22,13 @@ typedef enum cbmpc_ecdsa_mp_signing_protocol {
   CBMPC_ECDSA_MP_SIGNING_PROTOCOL_CB_DKLS = 1,
   CBMPC_ECDSA_MP_SIGNING_PROTOCOL_HLNR = 2,
 } cbmpc_ecdsa_mp_signing_protocol_t;
+//
+// Curve support:
+// - `CBMPC_ECDSA_MP_SIGNING_PROTOCOL_CB_DKLS`: `CBMPC_CURVE_P256` and `CBMPC_CURVE_SECP256K1`.
+// - `CBMPC_ECDSA_MP_SIGNING_PROTOCOL_HLNR`: `CBMPC_CURVE_SECP256K1` only. HLNR needs
+//   constant-time elliptic-curve point addition, which the P-256 backend does not provide.
+//   Selecting HLNR with a P-256 key returns `E_BADARG` on every party before any protocol
+//   message is sent.
 
 // Interactive multi-party key generation.
 //
@@ -30,7 +37,8 @@ typedef enum cbmpc_ecdsa_mp_signing_protocol {
 //   library and must be freed with `cbmpc_cmem_free(...)`.
 // - On failure, `*out_key_blob` and `*out_sid` are set to `{NULL, 0}`.
 //
-// Supported curves: `CBMPC_CURVE_P256`, `CBMPC_CURVE_SECP256K1`.
+// Supported curves: `CBMPC_CURVE_P256`, `CBMPC_CURVE_SECP256K1`. P-256 keys can sign
+// only with the cb-DKLs signer (see `cbmpc_ecdsa_mp_signing_protocol_t`).
 cbmpc_error_t cbmpc_ecdsa_mp_dkg_additive(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curve, cmem_t* out_key_blob,
                                           cmem_t* out_sid);
 
@@ -52,7 +60,8 @@ cbmpc_error_t cbmpc_ecdsa_mp_dkg_additive(const cbmpc_mp_job_t* job, cbmpc_curve
 //   the library and must be freed with `cbmpc_cmem_free(...)`.
 // - On failure, `*out_ac_key_blob` and `*out_sid` are set to `{NULL, 0}`.
 //
-// Supported curves: `CBMPC_CURVE_P256`, `CBMPC_CURVE_SECP256K1`.
+// Supported curves: `CBMPC_CURVE_P256`, `CBMPC_CURVE_SECP256K1`. P-256 keys can sign
+// only with the cb-DKLs signer (see `cbmpc_ecdsa_mp_signing_protocol_t`).
 cbmpc_error_t cbmpc_ecdsa_mp_dkg_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curve, cmem_t sid_in,
                                     const cbmpc_access_structure_t* access_structure,
                                     const char* const* quorum_party_names, int quorum_party_names_count,
@@ -112,6 +121,8 @@ cbmpc_error_t cbmpc_ecdsa_mp_refresh_ac(const cbmpc_mp_job_t* job, cmem_t sid_in
 // On success, both outputs are library-owned allocations and must be freed with
 // `cbmpc_cmem_free(...)`. For distinct, non-null output pointers, other failures
 // set both outputs to `{NULL, 0}`.
+//
+// Supported curves: `CBMPC_CURVE_P256`, `CBMPC_CURVE_SECP256K1`.
 cbmpc_error_t cbmpc_ecdsa_mp_change_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curve, cmem_t old_ac_key_blob,
                                        const cbmpc_access_structure_t* old_access_structure,
                                        const cbmpc_access_structure_t* new_access_structure,
@@ -142,6 +153,9 @@ cbmpc_error_t cbmpc_ecdsa_mp_sign_additive(const cbmpc_mp_job_t* job, cmem_t key
 // select the same protocol before the MPC call begins; there is no in-protocol
 // negotiation or fallback. Key blobs are protocol-neutral, so the same blob works
 // with either protocol.
+//
+// `CBMPC_ECDSA_MP_SIGNING_PROTOCOL_HLNR` supports only secp256k1 keys; with a P-256 key
+// it returns `E_BADARG` without starting the MPC protocol.
 //
 // Ownership:
 // - `sig_der_out` must be non-NULL; otherwise `E_BADARG` is returned.
@@ -182,7 +196,8 @@ cbmpc_error_t cbmpc_ecdsa_mp_sign_ac(const cbmpc_mp_job_t* job, cmem_t ac_key_bl
 //
 // Behaves like `cbmpc_ecdsa_mp_sign_ac`, except that the signing protocol is
 // chosen by `protocol` instead of defaulting to cb-DKLs. Protocol selection rules
-// (valid values, all parties agreeing up front, no fallback) and the ownership
+// (valid values, all parties agreeing up front, no fallback), the secp256k1-only
+// restriction for HLNR, and the ownership
 // and failure contract for `sig_der_out` are the same as for
 // `cbmpc_ecdsa_mp_sign_additive_using_protocol`.
 cbmpc_error_t cbmpc_ecdsa_mp_sign_ac_using_protocol(const cbmpc_mp_job_t* job, cmem_t ac_key_blob,

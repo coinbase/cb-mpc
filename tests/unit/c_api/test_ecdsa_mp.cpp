@@ -375,6 +375,89 @@ TEST(CApiEcdsaMp, SignAdditiveUsingEachProtocol) {
   for (auto m : key_blobs) cbmpc_cmem_free(m);
 }
 
+// P-256 keys sign with cb-DKLs; HLNR rejects them with E_BADARG (not E_GENERAL) on every party.
+TEST(CApiEcdsaMp, P256SignsWithCbDklsAndRejectsHlnr) {
+  constexpr int n = 3;
+  std::vector<std::shared_ptr<mpc_net_context_t>> peers;
+  peers.reserve(n);
+  for (int i = 0; i < n; i++) peers.push_back(std::make_shared<mpc_net_context_t>(i));
+  for (const auto& p : peers) p->init_with_peers(peers);
+
+  std::atomic<int> free_calls[n];
+  transport_ctx_t ctx[n];
+  cbmpc_transport_t transports[n];
+  for (int i = 0; i < n; i++) {
+    free_calls[i].store(0);
+    ctx[i] = transport_ctx_t{peers[static_cast<size_t>(i)], &free_calls[i]};
+    transports[i] =
+        cbmpc_transport_t{&ctx[i], transport_send, transport_receive, transport_receive_all, transport_free};
+  }
+
+  const char* party_names[n] = {"p0", "p1", "p2"};
+
+  std::vector<cmem_t> key_blobs(n, cmem_t{nullptr, 0});
+  std::vector<cmem_t> sids(n, cmem_t{nullptr, 0});
+  std::vector<cbmpc_error_t> rvs;
+  run_mp(
+      peers,
+      [&](int i) {
+        const cbmpc_mp_job_t job = {i, party_names, n, &transports[i]};
+        return cbmpc_ecdsa_mp_dkg_additive(&job, CBMPC_CURVE_P256, &key_blobs[static_cast<size_t>(i)],
+                                           &sids[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, CBMPC_SUCCESS);
+
+  cmem_t pub{nullptr, 0};
+  ASSERT_EQ(cbmpc_ecdsa_mp_get_public_key_compressed(key_blobs[0], &pub), CBMPC_SUCCESS);
+  coinbase::crypto::ecc_point_t Q;
+  ASSERT_EQ(Q.from_bin(coinbase::crypto::curve_p256, buf_t(pub.data, pub.size)), SUCCESS);
+  const coinbase::crypto::ecc_pub_key_t verify_key(Q);
+
+  uint8_t msg_hash_bytes[32];
+  for (int i = 0; i < 32; i++) msg_hash_bytes[i] = static_cast<uint8_t>(0xB0 + i);
+  const cmem_t msg_hash = {msg_hash_bytes, 32};
+
+  {
+    std::vector<cmem_t> sigs(n, cmem_t{nullptr, 0});
+    run_mp(
+        peers,
+        [&](int i) {
+          const cbmpc_mp_job_t job = {i, party_names, n, &transports[i]};
+          return cbmpc_ecdsa_mp_sign_additive_using_protocol(
+              &job, key_blobs[static_cast<size_t>(i)], msg_hash, /*sig_receiver=*/1,
+              CBMPC_ECDSA_MP_SIGNING_PROTOCOL_CB_DKLS, &sigs[static_cast<size_t>(i)]);
+        },
+        rvs);
+    for (auto rv : rvs) ASSERT_EQ(rv, CBMPC_SUCCESS);
+    ASSERT_GT(sigs[1].size, 0);
+    EXPECT_EQ(verify_key.verify(buf_t(msg_hash_bytes, 32), buf_t(sigs[1].data, sigs[1].size)), SUCCESS);
+    for (auto m : sigs) cbmpc_cmem_free(m);
+  }
+
+  {
+    std::vector<cmem_t> sigs(n, cmem_t{nullptr, 0});
+    run_mp(
+        peers,
+        [&](int i) {
+          const cbmpc_mp_job_t job = {i, party_names, n, &transports[i]};
+          return cbmpc_ecdsa_mp_sign_additive_using_protocol(&job, key_blobs[static_cast<size_t>(i)], msg_hash,
+                                                             /*sig_receiver=*/1, CBMPC_ECDSA_MP_SIGNING_PROTOCOL_HLNR,
+                                                             &sigs[static_cast<size_t>(i)]);
+        },
+        rvs);
+    for (auto rv : rvs) EXPECT_EQ(rv, E_BADARG);
+    for (auto m : sigs) {
+      EXPECT_EQ(m.data, nullptr);
+      EXPECT_EQ(m.size, 0);
+    }
+  }
+
+  cbmpc_cmem_free(pub);
+  for (auto m : sids) cbmpc_cmem_free(m);
+  for (auto m : key_blobs) cbmpc_cmem_free(m);
+}
+
 TEST(CApiEcdsaMp, ValidatesArgs) {
   cmem_t key{reinterpret_cast<uint8_t*>(0x1), 123};
   cmem_t sid{reinterpret_cast<uint8_t*>(0x1), 123};

@@ -697,7 +697,7 @@ void bn_t::convert(coinbase::converter_t& converter) {
 
     uint32_t header = (static_cast<uint32_t>(value_size) << 1) | neg;
     converter.convert_len(header);
-    if (!converter.is_calc_size()) to_bin(converter.current());
+    if (!converter.is_calc_size()) to_bin(converter.reserve(value_size));
     converter.forward(value_size);
     return;
   }

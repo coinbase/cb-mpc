@@ -10,7 +10,7 @@ void converter_t::convert(bool& value) {
 
 void converter_t::convert(uint8_t& value) {
   if (write) {
-    if (pointer) *current() = value;
+    if (!is_calc_size()) *reserve(1) = value;
   } else {
     if (is_error() || !at_least(1)) {
       set_error();
@@ -29,7 +29,7 @@ void converter_t::convert(int8_t& value) {
 
 void converter_t::convert(uint16_t& value) {
   if (write) {
-    if (pointer) coinbase::be_set_2(current(), value);
+    if (!is_calc_size()) coinbase::be_set_2(reserve(2), value);
   } else {
     if (is_error() || !at_least(2)) {
       set_error();
@@ -48,7 +48,7 @@ void converter_t::convert(int16_t& value) {
 
 void converter_t::convert(uint32_t& value) {
   if (write) {
-    if (pointer) coinbase::be_set_4(current(), value);
+    if (!is_calc_size()) coinbase::be_set_4(reserve(4), value);
   } else {
     if (is_error() || !at_least(4)) {
       set_error();
@@ -67,7 +67,7 @@ void converter_t::convert(int32_t& value) {
 
 void converter_t::convert(uint64_t& value) {
   if (write) {
-    if (pointer) coinbase::be_set_8(current(), value);
+    if (!is_calc_size()) coinbase::be_set_8(reserve(8), value);
   } else {
     if (is_error() || !at_least(8)) {
       set_error();
@@ -94,7 +94,7 @@ void converter_t::convert(std::string& value) {
   convert(value_size);
 
   if (write) {
-    if (pointer) memmove(current(), value.data(), value_size);
+    if (!is_calc_size()) write_bytes(const_byte_ptr(value.data()), value_size);
   } else {
     if (value_size < 0) {
       set_error();
@@ -112,6 +112,9 @@ void converter_t::convert(std::string& value) {
 }
 
 converter_t::converter_t(bool _write) : write(_write), rv_error(0), pointer(nullptr), offset(0), size(0) {}
+
+converter_t::converter_t(std::function<void(const_byte_ptr, int)> _sink)
+    : write(true), rv_error(0), pointer(nullptr), offset(0), size(0), sink(std::move(_sink)) {}
 
 converter_t::converter_t(byte_ptr out) : write(true), rv_error(0), pointer(out), offset(0), size(0) {}
 

@@ -86,6 +86,8 @@ error_t refresh_ac(const coinbase::api::job_mp_t& job, buf_t& sid, mem_t key_blo
 // party.
 // `sid`, `new_key_blob`, and the storage referenced by `old_key_blob` must not
 // overlap. On overlap, the function returns `E_BADARG` without modifying either output.
+//
+// Supported curves: `curve_id::secp256k1`.
 error_t change_ac(const coinbase::api::job_mp_t& job, curve_id curve, buf_t& sid, mem_t old_key_blob,
                   const access_structure_t& old_access_structure, const access_structure_t& new_access_structure,
                   const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob);

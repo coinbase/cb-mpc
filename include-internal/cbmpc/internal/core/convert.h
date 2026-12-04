@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <cbmpc/core/buf.h>
 #include <cbmpc/core/error.h>
 #include <cbmpc/internal/core/utils.h>
@@ -21,11 +23,12 @@ class converter_t {
     return converter.offset;
   }
 
+  explicit converter_t(std::function<void(const_byte_ptr, int)> sink);
   explicit converter_t(bool write);
   explicit converter_t(byte_ptr out);
   explicit converter_t(mem_t src);
 
-  bool is_calc_size() const { return !pointer; }
+  bool is_calc_size() const { return !pointer && !sink; }
   bool is_write() const { return write; }
   bool is_error() const { return rv_error != SUCCESS; }
   void set_error();
@@ -38,14 +41,42 @@ class converter_t {
     if (n > size - offset) return false;
     return true;
   }
+
   void forward(int n) {
     // Check for overflow before performing addition
     if (n < 0 || offset < 0 || offset > INT_MAX - n) {
       cb_assert(false);
       return;
     }
+
+    if (sink_buf_size) {
+      cb_assert(sink);
+      cb_assert(n == sink_buf_size);  // n matches the last reserve(n)
+      cb_assert(n <= sink_buf.size());
+      sink(sink_buf.data(), n);
+      sink_buf_size = 0;
+    }
+
     offset += n;
   }
+
+  byte_ptr reserve(int n) {
+    if (sink) {
+      if (sink_buf.size() < n) sink_buf.alloc(n);
+      sink_buf_size = n;
+      return sink_buf.data();
+    }
+    return current();
+  }
+
+  void write_bytes(const_byte_ptr src, int n) {
+    if (sink) {
+      cb_assert(sink_buf_size == 0);
+      sink(src, n);
+    } else if (pointer)
+      memmove(current(), src, n);
+  }
+
   int get_size() const { return write ? offset : size; }
   int get_offset() const { return offset; }
 
@@ -218,6 +249,9 @@ class converter_t {
   bool write;
   byte_ptr pointer;
   int offset, size;
+  std::function<void(const_byte_ptr, int)> sink;
+  buf_t sink_buf;
+  int sink_buf_size = 0;
 
  private:
   static void flags_to_buf(uint64_t& buf, int offset) {}

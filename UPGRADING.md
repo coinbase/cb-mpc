@@ -24,6 +24,8 @@ ECDSA-2P key blobs are now validated more strictly when loaded (#482). Blobs pro
 1. Upgrade parties one at a time. Upgraded parties call `sign_additive_using_protocol` / `sign_ac_using_protocol` with `signing_protocol::hlnr`.
 2. Once every party in a signing group runs 0.3.0, switch them all to cb-DKLs together.
 
+This rolling path applies to secp256k1 keys only. HLNR has never been able to sign with P-256 keys: in 0.2.x the call fails partway through the protocol, and 0.3.0 rejects it up front with `E_BADARG`. Groups with P-256 keys can sign once every party runs 0.3.0 and uses cb-DKLs.
+
 All parties must select the same protocol before a session starts. The library does not negotiate or fall back. Key blobs work with either protocol. See [SECURE_USAGE.md](SECURE_USAGE.md#multiparty-ecdsa-signing).
 
 **Threshold DKG and refresh use a new protocol.** The access-structure DKG and refresh (`dkg_ac`, `refresh_ac` for ECDSA, EdDSA, and Schnorr MP, and `tdh2::dkg_ac`) use a new threshold EC-DKG and do not interoperate with 0.2.x. Upgrade every party of a key before running DKG or refresh. Signing with existing keys is not affected beyond the ECDSA-MP signer change above.

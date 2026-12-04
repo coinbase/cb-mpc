@@ -33,8 +33,10 @@ pedersen_commitment_params_t::pedersen_commitment_params_t() {
   g = 4;
 
   std::string param_name = "Pedersen commitment parameter h";
-  sqrt_h = crypto::ro::hash_number(param_name, p, p_tag, g).mod(p);
-  h = (sqrt_h * sqrt_h) % p;
+  const bn_t h_preimage = crypto::ro::hash_number(param_name, p, p_tag, g).mod(p);
+  h = (h_preimage * h_preimage) % p;
+  // Since p = 3 mod 4, this selects the unique root of h in the prime-order subgroup.
+  sqrt_h = h.pow_mod((bn_t(p) + 1) / 4, p);
 };
 
 const pedersen_commitment_params_t& pedersen_commitment_params_t::get() {
