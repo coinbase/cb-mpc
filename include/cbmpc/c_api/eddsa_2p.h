@@ -58,11 +58,17 @@ cbmpc_error_t cbmpc_eddsa_2p_get_public_key_compressed(cmem_t key_blob, cmem_t* 
 // Get this party's share public point (Qi) from a key blob.
 //
 // Output is the standard Ed25519 32-byte compressed point encoding.
+// Requires a full key blob; a detached public blob is rejected.
 //
 // Ownership: same as `cbmpc_eddsa_2p_get_public_key_compressed`.
 cbmpc_error_t cbmpc_eddsa_2p_get_public_share_compressed(cmem_t key_blob, cmem_t* out_public_share);
 
 // Detach a key blob into a public blob + fixed-length private scalar.
+//
+// The public blob is accepted only by `cbmpc_eddsa_2p_attach_private_scalar`. Every
+// other key-blob API, including `cbmpc_eddsa_2p_get_public_key_compressed` and
+// `cbmpc_eddsa_2p_get_public_share_compressed`, rejects it. Read the public key and
+// this party's public share from the full key blob before detaching.
 //
 // Ownership:
 // - On success, `out_public_key_blob->data` and `out_private_scalar_fixed->data` are

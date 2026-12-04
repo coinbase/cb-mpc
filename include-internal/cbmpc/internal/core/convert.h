@@ -49,9 +49,9 @@ class converter_t {
   int get_size() const { return write ? offset : size; }
   int get_offset() const { return offset; }
 
-  // Maximum number of elements allowed when (de)serializing a std::vector.
-  static constexpr uint32_t MAX_CONTAINER_ELEMENTS = 1 << 20;
-  // Maximum value allowed for `convert_len(...)` when deserializing.
+  // Global limits for serialized inputs.
+  static constexpr uint32_t MAX_CONTAINER_ELEMENTS = 4096;
+  // Maximum serialized input size and value allowed for `convert_len(...)`.
   //
   // `convert_len` is used as a length prefix for buffers and container counts. Bounding it protects against
   // attacker-controlled allocations and loops if a malicious peer supplies an oversized length prefix.
@@ -263,6 +263,7 @@ buf_t ser(const ARGS&... args) {
 template <typename... ARGS>
 error_t deser(mem_t bin, ARGS&... args) {
   converter_t converter(bin);
+  if (converter.is_error()) return converter.get_rv();
   converter.convert(args...);
   error_t rv = converter.get_rv();
   if (rv != SUCCESS) return rv;
@@ -287,6 +288,7 @@ template <typename T>
 error_t convert(T& dst, mem_t src) {
   if (src.size < 0 || (src.size && !src.data)) return coinbase::error(E_BADARG);
   converter_t converter(src);
+  if (converter.is_error()) return converter.get_rv();
   converter.convert(dst);
   return converter.get_rv();
 }

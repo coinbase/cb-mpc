@@ -271,3 +271,104 @@ TEST(ApiEdDSA2pc, NegSignZeroLengthMessage) {
       [&] { return coinbase::api::eddsa_2p::sign(job2, key_blob_2, empty_msg, sig2); }, rv1, rv2);
   EXPECT_NE(rv1, SUCCESS);
 }
+
+// ==========================================================================
+// Output buffers on failure: cleared, unless they alias the input blob (in-place).
+// ==========================================================================
+
+class ApiEddsa2pcOutputWithBlobs : public ::testing::Test {
+ protected:
+  static void SetUpTestSuite() {
+    auto c1 = std::make_shared<mpc_net_context_t>(0);
+    auto c2 = std::make_shared<mpc_net_context_t>(1);
+    std::vector<std::shared_ptr<mpc_net_context_t>> peers = {c1, c2};
+    c1->init_with_peers(peers);
+    c2->init_with_peers(peers);
+    local_api_transport_t t1(c1);
+    local_api_transport_t t2(c2);
+    const coinbase::api::job_2p_t job1{party_t::p1, "p1", "p2", t1};
+    const coinbase::api::job_2p_t job2{party_t::p2, "p1", "p2", t2};
+    error_t rv1 = UNINITIALIZED_ERROR, rv2 = UNINITIALIZED_ERROR;
+    run_2pc(
+        c1, c2, [&] { return coinbase::api::eddsa_2p::dkg(job1, curve_id::ed25519, blob1_); },
+        [&] { return coinbase::api::eddsa_2p::dkg(job2, curve_id::ed25519, blob2_); }, rv1, rv2);
+    ASSERT_EQ(rv1, SUCCESS);
+    ASSERT_EQ(rv2, SUCCESS);
+  }
+  static buf_t blob1_;
+  static buf_t blob2_;
+};
+buf_t ApiEddsa2pcOutputWithBlobs::blob1_;
+buf_t ApiEddsa2pcOutputWithBlobs::blob2_;
+
+TEST_F(ApiEddsa2pcOutputWithBlobs, DkgFailureClearsReusedOutput) {
+  failing_transport_t t;
+  const coinbase::api::job_2p_t job{party_t::p1, "p1", "p2", t};
+  const coinbase::api::job_2p_t wrong_role_job{party_t::p2, "p1", "p2", t};
+  const coinbase::api::job_2p_t bad_job{party_t::p1, "p1", "p1", t};
+  for (const auto& [j, curve] : {std::make_pair(&job, curve_id::ed25519), std::make_pair(&job, curve_id::secp256k1),
+                                 std::make_pair(&bad_job, curve_id::ed25519)}) {
+    buf_t key_blob(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::eddsa_2p::dkg(*j, curve, key_blob), SUCCESS);
+    EXPECT_TRUE(key_blob.empty());
+  }
+}
+
+TEST_F(ApiEddsa2pcOutputWithBlobs, RefreshValidationFailureClearsReusedOutput) {
+  failing_transport_t t;
+  const coinbase::api::job_2p_t job{party_t::p1, "p1", "p2", t};
+  const coinbase::api::job_2p_t wrong_role_job{party_t::p2, "p1", "p2", t};
+  const coinbase::api::job_2p_t bad_job{party_t::p1, "p1", "p1", t};
+  const uint8_t garbage[] = {0xde, 0xad, 0xbe, 0xef};
+  const auto expect_cleared = [&](const coinbase::api::job_2p_t& j, coinbase::mem_t blob) {
+    buf_t new_blob(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::eddsa_2p::refresh(j, blob, new_blob), SUCCESS);
+    EXPECT_TRUE(new_blob.empty());
+  };
+  expect_cleared(bad_job, blob1_);                                 // invalid job
+  expect_cleared(job, coinbase::mem_t(garbage, sizeof(garbage)));  // undecodable blob
+  expect_cleared(wrong_role_job, blob1_);                          // job.self mismatches blob role
+}
+
+TEST_F(ApiEddsa2pcOutputWithBlobs, RefreshInPlaceFailureKeepsOldBlob) {
+  failing_transport_t t;
+  const coinbase::api::job_2p_t job{party_t::p1, "p1", "p2", t};
+  const coinbase::api::job_2p_t wrong_role_job{party_t::p2, "p1", "p2", t};
+  const coinbase::api::job_2p_t bad_job{party_t::p1, "p1", "p1", t};
+  // Protocol failure (transport error) and a pre-protocol failure must both leave an in-place blob intact.
+  for (const auto* j : {&job, &wrong_role_job}) {
+    buf_t blob = blob1_;
+    EXPECT_NE(coinbase::api::eddsa_2p::refresh(*j, blob, blob), SUCCESS);
+    EXPECT_EQ(blob, blob1_);
+  }
+}
+
+TEST_F(ApiEddsa2pcOutputWithBlobs, RefreshInPlaceSucceeds) {
+  auto c1 = std::make_shared<mpc_net_context_t>(0);
+  auto c2 = std::make_shared<mpc_net_context_t>(1);
+  std::vector<std::shared_ptr<mpc_net_context_t>> peers = {c1, c2};
+  c1->init_with_peers(peers);
+  c2->init_with_peers(peers);
+  local_api_transport_t t1(c1);
+  local_api_transport_t t2(c2);
+  const coinbase::api::job_2p_t job1{party_t::p1, "p1", "p2", t1};
+  const coinbase::api::job_2p_t job2{party_t::p2, "p1", "p2", t2};
+
+  buf_t blob1 = blob1_;
+  buf_t blob2 = blob2_;
+  error_t rv1 = UNINITIALIZED_ERROR, rv2 = UNINITIALIZED_ERROR;
+  run_2pc(
+      c1, c2, [&] { return coinbase::api::eddsa_2p::refresh(job1, blob1, blob1); },
+      [&] { return coinbase::api::eddsa_2p::refresh(job2, blob2, blob2); }, rv1, rv2);
+  ASSERT_EQ(rv1, SUCCESS);
+  ASSERT_EQ(rv2, SUCCESS);
+  EXPECT_NE(blob1, blob1_);
+  EXPECT_NE(blob2, blob2_);
+
+  buf_t pub_old, pub1, pub2;
+  ASSERT_EQ(coinbase::api::eddsa_2p::get_public_key_compressed(blob1_, pub_old), SUCCESS);
+  ASSERT_EQ(coinbase::api::eddsa_2p::get_public_key_compressed(blob1, pub1), SUCCESS);
+  ASSERT_EQ(coinbase::api::eddsa_2p::get_public_key_compressed(blob2, pub2), SUCCESS);
+  EXPECT_EQ(pub1, pub_old);
+  EXPECT_EQ(pub2, pub_old);
+}

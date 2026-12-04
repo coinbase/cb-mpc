@@ -57,6 +57,8 @@ TEST(ApiSchnorrMpAc, DkgRefreshSign4p) {
 
   std::vector<buf_t> key_blobs(n);
   std::vector<buf_t> sids(n);
+  const buf_t sid_sentinel(coinbase::mem_t("caller-supplied-sid"));
+  for (auto& sid : sids) sid = sid_sentinel;
   std::vector<error_t> rvs;
 
   run_mp(
@@ -68,6 +70,7 @@ TEST(ApiSchnorrMpAc, DkgRefreshSign4p) {
       },
       rvs);
   for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  EXPECT_NE(sids[0], sid_sentinel);
   for (int i = 1; i < n; i++) EXPECT_EQ(sids[0], sids[static_cast<size_t>(i)]);
 
   buf_t pub0;
@@ -106,6 +109,7 @@ TEST(ApiSchnorrMpAc, DkgRefreshSign4p) {
   // Threshold refresh.
   std::vector<buf_t> new_key_blobs(n);
   std::vector<buf_t> refresh_sids(n);
+  for (auto& sid : refresh_sids) sid = sid_sentinel;
   run_mp(
       peers,
       [&](int i) {
@@ -116,6 +120,7 @@ TEST(ApiSchnorrMpAc, DkgRefreshSign4p) {
       },
       rvs);
   for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  EXPECT_NE(refresh_sids[0], sid_sentinel);
   for (int i = 1; i < n; i++) EXPECT_EQ(refresh_sids[0], refresh_sids[static_cast<size_t>(i)]);
 
   for (int i = 0; i < n; i++) {
@@ -125,12 +130,26 @@ TEST(ApiSchnorrMpAc, DkgRefreshSign4p) {
     EXPECT_EQ(pub_i, pub0);
   }
 
+  std::vector<buf_t> changed_key_blobs(n);
+  std::vector<buf_t> change_sids(n);
+  run_mp(
+      peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), name_views, *transports[static_cast<size_t>(i)]};
+        return coinbase::api::schnorr_mp::change_ac(job, curve_id::secp256k1, change_sids[static_cast<size_t>(i)],
+                                                    new_key_blobs[static_cast<size_t>(i)], ac, ac, quorum_party_names,
+                                                    changed_key_blobs[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  for (int i = 1; i < n; i++) EXPECT_EQ(change_sids[0], change_sids[static_cast<size_t>(i)]);
+
   std::vector<buf_t> sigs2(quorum_n);
   run_mp(
       sign_peers,
       [&](int i) {
         job_mp_t job{static_cast<party_idx_t>(i), quorum_party_names, *sign_transports[static_cast<size_t>(i)]};
-        return coinbase::api::schnorr_mp::sign_ac(job, new_key_blobs[static_cast<size_t>(i)], ac, msg,
+        return coinbase::api::schnorr_mp::sign_ac(job, changed_key_blobs[static_cast<size_t>(i)], ac, msg,
                                                   /*sig_receiver=*/0, sigs2[static_cast<size_t>(i)]);
       },
       rvs);
@@ -355,4 +374,140 @@ TEST(ApiSchnorrMpAcNeg, SignAcGarbageKeyBlob) {
   dylog_disable_scope_t no_log_err;
   EXPECT_NE(coinbase::api::schnorr_mp::sign_ac(job, coinbase::mem_t(garbage, 4), ac, msg, /*sig_receiver=*/0, sig),
             SUCCESS);
+}
+
+// ==========================================================================
+// Refresh outputs on failure: cleared, unless they alias the input blob (in-place).
+// ==========================================================================
+
+class ApiSchnorrMpRefreshOutput : public ::testing::Test {
+ protected:
+  static const std::vector<std::string_view>& names() {
+    static const std::vector<std::string_view> v = {"p0", "p1"};
+    return v;
+  }
+  static coinbase::api::access_structure_t ac() {
+    return coinbase::api::access_structure_t::And(
+        {coinbase::api::access_structure_t::leaf("p0"), coinbase::api::access_structure_t::leaf("p1")});
+  }
+
+  // Runs `f(job, i)` for both parties over local transports and returns each party's result.
+  template <typename F>
+  static std::vector<error_t> run_parties(F&& f) {
+    std::vector<std::shared_ptr<mpc_net_context_t>> peers;
+    for (int i = 0; i < 2; i++) peers.push_back(std::make_shared<mpc_net_context_t>(i));
+    for (const auto& p : peers) p->init_with_peers(peers);
+    std::vector<std::shared_ptr<local_api_transport_t>> transports;
+    for (const auto& p : peers) transports.push_back(std::make_shared<local_api_transport_t>(p));
+    std::vector<error_t> rvs;
+    run_mp(
+        peers,
+        [&](int i) {
+          job_mp_t job{static_cast<party_idx_t>(i), names(), *transports[static_cast<size_t>(i)]};
+          return f(job, static_cast<size_t>(i));
+        },
+        rvs);
+    return rvs;
+  }
+
+  static void SetUpTestSuite() {
+    additive_.resize(2);
+    ac_.resize(2);
+    std::vector<buf_t> sids(2);
+    for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+           return coinbase::api::schnorr_mp::dkg_additive(job, curve_id::secp256k1, additive_[i], sids[i]);
+         }))
+      ASSERT_EQ(rv, SUCCESS);
+    const auto access = ac();
+    for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+           return coinbase::api::schnorr_mp::dkg_ac(job, curve_id::secp256k1, sids[i], access, names(), ac_[i]);
+         }))
+      ASSERT_EQ(rv, SUCCESS);
+  }
+
+  static std::vector<buf_t> additive_;
+  static std::vector<buf_t> ac_;
+};
+std::vector<buf_t> ApiSchnorrMpRefreshOutput::additive_;
+std::vector<buf_t> ApiSchnorrMpRefreshOutput::ac_;
+
+TEST_F(ApiSchnorrMpRefreshOutput, RefreshAdditiveFailureOutputs) {
+  failing_transport_t t;
+  job_mp_t job{/*self=*/0, names(), t};
+  {
+    // Protocol failure on an in-place call keeps the old share.
+    buf_t sid, blob = additive_[0];
+    EXPECT_NE(coinbase::api::schnorr_mp::refresh_additive(job, sid, blob, blob), SUCCESS);
+    EXPECT_EQ(blob, additive_[0]);
+  }
+  {
+    // Protocol failure with a separate output clears it.
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::schnorr_mp::refresh_additive(job, sid, additive_[0], out), SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+  {
+    // Validation failure with a separate output clears it.
+    const uint8_t garbage[] = {0xde, 0xad, 0xbe, 0xef};
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::schnorr_mp::refresh_additive(job, sid, coinbase::mem_t(garbage, sizeof(garbage)), out),
+              SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+}
+
+TEST_F(ApiSchnorrMpRefreshOutput, RefreshAcFailureOutputs) {
+  failing_transport_t t;
+  job_mp_t job{/*self=*/0, names(), t};
+  const auto access = ac();
+  {
+    buf_t sid, blob = ac_[0];
+    EXPECT_NE(coinbase::api::schnorr_mp::refresh_ac(job, sid, blob, access, names(), blob), SUCCESS);
+    EXPECT_EQ(blob, ac_[0]);
+  }
+  {
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::schnorr_mp::refresh_ac(job, sid, ac_[0], access, names(), out), SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+  {
+    const uint8_t garbage[] = {0xde, 0xad, 0xbe, 0xef};
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::schnorr_mp::refresh_ac(job, sid, coinbase::mem_t(garbage, sizeof(garbage)), access,
+                                                    names(), out),
+              SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+}
+
+TEST_F(ApiSchnorrMpRefreshOutput, RefreshInPlaceSucceeds) {
+  buf_t pub_old;
+  ASSERT_EQ(coinbase::api::schnorr_mp::get_public_key_compressed(additive_[0], pub_old), SUCCESS);
+
+  std::vector<buf_t> blobs = additive_;
+  std::vector<buf_t> sids(2);
+  for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+         return coinbase::api::schnorr_mp::refresh_additive(job, sids[i], blobs[i], blobs[i]);
+       }))
+    ASSERT_EQ(rv, SUCCESS);
+
+  std::vector<buf_t> ac_blobs = ac_;
+  std::vector<buf_t> ac_sids(2);
+  const auto access = ac();
+  for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+         return coinbase::api::schnorr_mp::refresh_ac(job, ac_sids[i], ac_blobs[i], access, names(), ac_blobs[i]);
+       }))
+    ASSERT_EQ(rv, SUCCESS);
+
+  buf_t pub_ac_old;
+  ASSERT_EQ(coinbase::api::schnorr_mp::get_public_key_compressed(ac_[0], pub_ac_old), SUCCESS);
+  for (size_t i = 0; i < 2; i++) {
+    EXPECT_NE(blobs[i], additive_[i]);
+    EXPECT_NE(ac_blobs[i], ac_[i]);
+    buf_t pub, pub_ac;
+    ASSERT_EQ(coinbase::api::schnorr_mp::get_public_key_compressed(blobs[i], pub), SUCCESS);
+    ASSERT_EQ(coinbase::api::schnorr_mp::get_public_key_compressed(ac_blobs[i], pub_ac), SUCCESS);
+    EXPECT_EQ(pub, pub_old);
+    EXPECT_EQ(pub_ac, pub_ac_old);
+  }
 }

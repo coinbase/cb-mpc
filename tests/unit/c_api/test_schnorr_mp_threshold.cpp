@@ -50,6 +50,17 @@ static void make_transports(const std::vector<std::shared_ptr<mpc_net_context_t>
 
 }  // namespace
 
+TEST(CApiSchnorrMpThreshold, ChangeAcRejectsAliasedOutputs) {
+  uint8_t sentinel = 0x5a;
+  cmem_t output{&sentinel, 1};
+
+  EXPECT_EQ(cbmpc_schnorr_mp_change_ac(nullptr, CBMPC_CURVE_SECP256K1, cmem_t{nullptr, 0}, nullptr, nullptr, nullptr, 0,
+                                       &output, &output),
+            E_BADARG);
+  EXPECT_EQ(output.data, &sentinel);
+  EXPECT_EQ(output.size, 1);
+}
+
 TEST(CApiSchnorrMpThreshold, DkgRefreshSign2of3) {
   constexpr int n = 3;
 
@@ -82,6 +93,23 @@ TEST(CApiSchnorrMpThreshold, DkgRefreshSign2of3) {
   // Only p0 and p1 actively contribute to DKG/refresh.
   const char* quorum[] = {"p0", "p1"};
 
+  {
+    uint8_t caller_sid_byte = 1;
+    const cbmpc_mp_job_t job = {
+        /*self=*/0,
+        /*party_names=*/party_names,
+        /*party_names_count=*/n,
+        /*transport=*/&transports[0],
+    };
+    cmem_t rejected_key{nullptr, 0};
+    cmem_t rejected_sid{nullptr, 0};
+    EXPECT_EQ(cbmpc_schnorr_mp_dkg_ac(&job, CBMPC_CURVE_SECP256K1, cmem_t{&caller_sid_byte, 1}, &ac, quorum,
+                                      /*quorum_party_names_count=*/2, &rejected_key, &rejected_sid),
+              E_BADARG);
+    EXPECT_EQ(rejected_key.data, nullptr);
+    EXPECT_EQ(rejected_sid.data, nullptr);
+  }
+
   std::vector<cmem_t> key_blobs(n, cmem_t{nullptr, 0});
   std::vector<cmem_t> sids(n, cmem_t{nullptr, 0});
   std::vector<cbmpc_error_t> rvs;
@@ -95,7 +123,8 @@ TEST(CApiSchnorrMpThreshold, DkgRefreshSign2of3) {
             /*party_names_count=*/n,
             /*transport=*/&transports[static_cast<size_t>(i)],
         };
-        return cbmpc_schnorr_mp_dkg_ac(&job, CBMPC_CURVE_SECP256K1, /*sid_in=*/cmem_t{nullptr, 0}, &ac, quorum,
+        return cbmpc_schnorr_mp_dkg_ac(&job, CBMPC_CURVE_SECP256K1,
+                                       /*sid_in=*/cmem_t{nullptr, 0}, &ac, quorum,
                                        /*quorum_party_names_count=*/2, &key_blobs[static_cast<size_t>(i)],
                                        &sids[static_cast<size_t>(i)]);
       },
@@ -174,8 +203,8 @@ TEST(CApiSchnorrMpThreshold, DkgRefreshSign2of3) {
             /*transport=*/&transports[static_cast<size_t>(i)],
         };
         return cbmpc_schnorr_mp_refresh_ac(&job, /*sid_in=*/cmem_t{nullptr, 0}, key_blobs[static_cast<size_t>(i)], &ac,
-                                           quorum, /*quorum_party_names_count=*/2,
-                                           &refresh_sids[static_cast<size_t>(i)],
+                                           quorum,
+                                           /*quorum_party_names_count=*/2, &refresh_sids[static_cast<size_t>(i)],
                                            &new_key_blobs[static_cast<size_t>(i)]);
       },
       rvs);

@@ -26,7 +26,6 @@ class ecurve_ossl_t final : public ecurve_interface_t {
   void mul_to_generator(const bn_t& val, ecc_point_t& P) const override;
   void mul_to_generator_vartime(const bn_t& val, ecc_point_t& P) const override;
   void init_point(ecc_point_t& P) const override;
-  void set_ossl_point(ecc_point_t& P, const EC_POINT* point) const override;
   void free_point(ecc_point_t& P) const override;
   void copy_point(ecc_point_t& Dst, const ecc_point_t& Src) const override;
   bool is_on_curve(const ecc_point_t& P) const override;
@@ -47,8 +46,6 @@ class ecurve_ossl_t final : public ecurve_interface_t {
   bool hash_to_point(mem_t bin, ecc_point_t& Q) const override;
   buf_t pub_to_der(const ecc_pub_key_t& P) const override;
   buf_t prv_to_der(const ecc_prv_key_t& K) const override;
-  error_t pub_from_der(ecc_pub_key_t& P, mem_t der) const override;
-  error_t prv_from_der(ecc_prv_key_t& K, mem_t der) const override;
   buf_t sign(const ecc_prv_key_t& K, mem_t hash) const override;
   error_t verify(const ecc_pub_key_t& P, mem_t hash, mem_t sig) const override;
 
@@ -76,10 +73,10 @@ ecurve_t const curve_ed25519 = ecurve_t(g_curves[4]);
 bool ossl_equ_groups(const EC_GROUP* g1, const EC_GROUP* g2) {
   const EC_POINT* p1 = EC_GROUP_get0_generator(g1);
   const EC_POINT* p2 = EC_GROUP_get0_generator(g2);
-  bn_t x1, y1, x2, y2;
+  scoped_ptr_t<BIGNUM> x1 = BN_new(), y1 = BN_new(), x2 = BN_new(), y2 = BN_new();
   EC_POINT_get_affine_coordinates(g1, p1, x1, y1, NULL);
   EC_POINT_get_affine_coordinates(g2, p2, x2, y2, NULL);
-  return x1 == x2 && y1 == y2;
+  return BN_cmp(x1, x2) == 0 && BN_cmp(y1, y2) == 0;
 }
 
 static const char* crypto_ec_group_2_name(const EC_GROUP* group) {
@@ -173,10 +170,10 @@ EC_GROUP* ossl_get_optimized_curve(int type) {
 
 bn_t ossl_get_p(const EC_GROUP* group) {
   cb_assert(group);
-  bn_t p;
+  scoped_ptr_t<BIGNUM> p = BN_new();
   int res = EC_GROUP_get_curve(group, p, nullptr, nullptr, bn_t::thread_local_storage_bn_ctx());
   cb_assert(res);
-  return p;
+  return bn_t::make(p);
 }
 
 ecurve_ossl_t::ecurve_ossl_t(int code) noexcept {
@@ -205,17 +202,21 @@ ecurve_ossl_t::ecurve_ossl_t(int code) noexcept {
   gen.curve = ecurve_t(this);
   gen.ptr = (EC_POINT*)EC_GROUP_get0_generator(group);  // never destroyed
 
-  bn_t q_value;
+  scoped_ptr_t<BIGNUM> q_value = BN_new();
   int res = EC_GROUP_get_order(group, q_value, NULL);
-  q = mod_t(q_value, /* multiplicative_dense */ true);
-  _p = mod_t(ossl_get_p(group), /* multiplicative_dense */ true);
+  q = mod_t(bn_t::make(q_value));
+  _p = mod_t(ossl_get_p(group));
   cb_assert(res);
 }
 
 void ecurve_ossl_t::get_params(bn_t& p, bn_t& a, bn_t& b) const {
   cb_assert(group);
-  int res = EC_GROUP_get_curve(group, p, a, b, bn_t::thread_local_storage_bn_ctx());
+  scoped_ptr_t<BIGNUM> bp = BN_new(), ba = BN_new(), bb = BN_new();
+  int res = EC_GROUP_get_curve(group, bp, ba, bb, bn_t::thread_local_storage_bn_ctx());
   cb_assert(res);
+  p = bn_t::make(bp);
+  a = bn_t::make(ba);
+  b = bn_t::make(bb);
 }
 
 const mod_t& ecurve_ossl_t::p() const { return _p; }
@@ -226,7 +227,8 @@ const ecc_generator_point_t& ecurve_ossl_t::generator() const { return gen; }
 void ecurve_ossl_t::mul_to_generator_vartime(const bn_t& val, ecc_point_t& P) const { mul_to_generator(val, P); }
 
 void ecurve_ossl_t::mul_to_generator(const bn_t& val, ecc_point_t& P) const {
-  int res = EC_POINT_mul(group, P, val, nullptr, nullptr, bn_t::thread_local_storage_bn_ctx());
+  BIGNUM valv = val;
+  int res = EC_POINT_mul(group, P, &valv, nullptr, nullptr, bn_t::thread_local_storage_bn_ctx());
   cb_assert(res);
 }
 
@@ -273,22 +275,22 @@ void ecurve_ossl_t::add_consttime(const ecc_point_t& P1, const ecc_point_t& P2, 
 void ecurve_ossl_t::mul_vartime(const ecc_point_t& P, const bn_t& x, ecc_point_t& R) const { mul(P, x, R); }
 
 void ecurve_ossl_t::mul(const ecc_point_t& P, const bn_t& x, ecc_point_t& R) const {
-  int res = EC_POINT_mul(group, R, nullptr, P, x, bn_t::thread_local_storage_bn_ctx());
+  BIGNUM xv = x;
+  int res = EC_POINT_mul(group, R, nullptr, P, &xv, bn_t::thread_local_storage_bn_ctx());
   cb_assert(res);
 }
 
 void ecurve_ossl_t::get_coordinates(const ecc_point_t& P, bn_t& x, bn_t& y) const {
-  int res = EC_POINT_get_affine_coordinates(group, P, x, y, bn_t::thread_local_storage_bn_ctx());
+  scoped_ptr_t<BIGNUM> bx = BN_new(), by = BN_new();
+  int res = EC_POINT_get_affine_coordinates(group, P, bx, by, bn_t::thread_local_storage_bn_ctx());
   cb_assert(res);
-}
-
-void ecurve_ossl_t::set_ossl_point(ecc_point_t& P, const EC_POINT* point) const {
-  int res = EC_POINT_copy(P.ptr, point);
-  cb_assert(res);
+  x = bn_t::make(bx);
+  y = bn_t::make(by);
 }
 
 void ecurve_ossl_t::mul_add(const bn_t& n, const ecc_point_t& P, const bn_t& m, ecc_point_t& R) const {
-  int res = EC_POINT_mul(group, R, n, P, m, bn_t::thread_local_storage_bn_ctx());
+  BIGNUM nv = n, mv = m;
+  int res = EC_POINT_mul(group, R, &nv, P, &mv, bn_t::thread_local_storage_bn_ctx());
   cb_assert(res);
 }
 
@@ -351,14 +353,10 @@ buf_t ecurve_ossl_t::prv_to_der(const ecc_prv_key_t& K) const {
 error_t ecurve_ossl_t::verify(const ecc_pub_key_t& P, mem_t hash, mem_t sig) const {
   return ossl_ecdsa_verify(group, P.ptr, hash, sig);
 }
-buf_t ecurve_ossl_t::sign(const ecc_prv_key_t& K, mem_t hash) const { return ossl_ecdsa_sign(group, K.value(), hash); }
-
-error_t ecurve_ossl_t::pub_from_der(ecc_pub_key_t& P, mem_t der) const {
-  return coinbase::error(E_NOT_SUPPORTED, "ecurve_ossl_t::pub_from_der is not supported");
-}
-
-error_t ecurve_ossl_t::prv_from_der(ecc_prv_key_t& K, mem_t der) const {
-  return coinbase::error(E_NOT_SUPPORTED, "ecurve_ossl_t::prv_from_der is not supported");
+buf_t ecurve_ossl_t::sign(const ecc_prv_key_t& K, mem_t hash) const {
+  bn_t v = K.value();
+  BIGNUM xv = v;
+  return ossl_ecdsa_sign(group, &xv, hash);
 }
 
 // ----------------------- ecc_pub_key_t --------------------
@@ -432,6 +430,11 @@ bn_t ecc_prv_key_t::value() const {
 buf_t ecc_prv_key_t::sign(mem_t hash) const {
   cb_assert(curve);
   return curve.ptr->sign(*this, hash);
+}
+
+buf_t ecc_prv_key_t::to_der() const {
+  cb_assert(curve);
+  return curve.ptr->prv_to_der(*this);
 }
 
 sig_with_pub_key_t ecc_prv_key_t::sign_and_output_pub_key(mem_t hash) const {
@@ -782,13 +785,6 @@ void ecc_point_t::convert_fixed_curve(coinbase::converter_t& converter, ecurve_t
 
 void ecc_point_t::get_coordinates(bn_t& x, bn_t& y) const { curve.ptr->get_coordinates(*this, x, y); }
 
-void ecc_point_t::get_coordinates(bn256_t& x, bn256_t& y) const {
-  bn_t _x, _y;
-  get_coordinates(_x, _y);
-  x = _x;
-  y = _y;
-}
-
 bn_t ecc_point_t::get_x() const {
   bn_t x;
   get_x(x);
@@ -908,10 +904,12 @@ ecc_point_t sum_mul(const std::vector<ecc_point_t>& points, const std::vector<bn
 #if !defined(OPENSSL_NO_DEPRECATED_3_0)
   if (curve == curve_p256) {
     std::vector<const EC_POINT*> point_ptrs(points.size());
+    std::vector<BIGNUM> scalar_bn(scalars.size());
     std::vector<const BIGNUM*> scalar_ptrs(scalars.size());
     for (size_t i = 0; i < points.size(); i++) {
       point_ptrs[i] = points[i];
-      scalar_ptrs[i] = scalars[i];
+      scalar_bn[i] = scalars[i];
+      scalar_ptrs[i] = &scalar_bn[i];
     }
 
 #if defined(__clang__)
@@ -982,7 +980,8 @@ bool ecc_point_t::operator!=(const ecc_point_t& val) const { return !(*this == v
 
 static ECDSA_SIG* make_ecdsa_sig(const bn_t& r, const bn_t& s) {
   ECDSA_SIG* sig = ECDSA_SIG_new();
-  ECDSA_SIG_set0(sig, BN_dup(r), BN_dup(s));
+  BIGNUM rv = r, sv = s;
+  ECDSA_SIG_set0(sig, BN_dup(&rv), BN_dup(&sv));
   return sig;
 }
 
@@ -1004,8 +1003,8 @@ error_t ecdsa_signature_t::from_der(ecurve_t curve, mem_t in) {
   const BIGNUM* s_ptr = nullptr;
 
   ECDSA_SIG_get0(sig_ptr, &r_ptr, &s_ptr);
-  r = bn_t(r_ptr);
-  s = bn_t(s_ptr);
+  r = bn_t::make(r_ptr);
+  s = bn_t::make(s_ptr);
   ECDSA_SIG_free(sig_ptr);
 
   this->curve = curve;

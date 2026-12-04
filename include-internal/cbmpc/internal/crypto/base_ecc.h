@@ -12,7 +12,6 @@ class ecc_generator_point_t;
 class ecc_pub_key_t;
 class ecc_prv_key_t;
 class ecc_point_t;
-class bn256_t;
 
 namespace secp256k1 {
 typedef struct point_t* point_ptr_t;
@@ -51,7 +50,6 @@ class ecurve_interface_t {
   virtual void mul_to_generator(const bn_t& val, ecc_point_t& P) const = 0;
   virtual void mul_to_generator_vartime(const bn_t& val, ecc_point_t& P) const = 0;
   virtual void init_point(ecc_point_t& P) const = 0;
-  virtual void set_ossl_point(ecc_point_t& P, const EC_POINT* point) const {}
   virtual void free_point(ecc_point_t& P) const = 0;
   virtual void invert_point(ecc_point_t& P) const = 0;
   virtual void copy_point(ecc_point_t& Dst, const ecc_point_t& Src) const = 0;
@@ -200,7 +198,6 @@ class ecc_point_t {
   error_t from_oct(ecurve_t curve, mem_t in) { return from_bin(curve, in); }
 
   void get_coordinates(bn_t& x, bn_t& y) const;
-  void get_coordinates(bn256_t& x, bn256_t& y) const;
   void get_x(bn_t& x) const;
   void get_y(bn_t& y) const;
 

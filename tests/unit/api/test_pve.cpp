@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <cbmpc/api/pve_base_pke.h>
+#include <cbmpc/api/pve_internal.h>
 #include <cbmpc/internal/core/convert.h>
 #include <cbmpc/internal/core/log.h>
 #include <cbmpc/internal/crypto/base_ecc.h>
@@ -146,6 +147,28 @@ static error_t parse_ecies_prv_from_dk_blob(mem_t dk_blob, coinbase::crypto::ecc
 }
 
 }  // namespace
+
+TEST(ApiPve, VerifyRequiresCompressedPoint) {
+  const toy_base_pke_t base_pke(/*mutate=*/false);
+  const buf_t ek("ek"), label("label");
+  const uint8_t x = 1;
+  const mem_t x_mem(&x, 1);
+  for (const auto cid : {curve_id::p256, curve_id::secp256k1, curve_id::ed25519}) {
+    SCOPED_TRACE(static_cast<int>(cid));
+    buf_t ct;
+    ASSERT_EQ(coinbase::api::pve::encrypt(base_pke, cid, ek, label, x_mem, ct), SUCCESS);
+    const buf_t compressed = expected_Q(cid, x_mem);
+    EXPECT_EQ(coinbase::api::pve::verify(base_pke, cid, ek, ct, compressed, label), SUCCESS);
+    buf_t oversized = compressed + buf_t("x");
+    if (cid != curve_id::ed25519) {
+      const auto curve = cid == curve_id::p256 ? coinbase::crypto::curve_p256 : coinbase::crypto::curve_secp256k1;
+      oversized = (coinbase::crypto::bn_t(1) * curve.generator()).to_bin();  // 65-byte uncompressed SEC1.
+      ASSERT_EQ(oversized.size(), 65);
+    }
+    dylog_disable_scope_t no_log_err;
+    EXPECT_EQ(coinbase::api::pve::verify(base_pke, cid, ek, ct, oversized, label), E_RANGE);
+  }
+}
 
 TEST(ApiPve, EncryptVerifyDecrypt_CustomBasePke) {
   const toy_base_pke_t base_pke(/*mutate=*/false);
@@ -306,6 +329,47 @@ TEST(ApiPve, DecryptRsaOaepHsm_UsesCallback) {
   EXPECT_EQ(x_out, buf_t(x_mem));
 }
 
+TEST(ApiPve, RsaEkFromModulusEncryptsForHsmDecrypt) {
+  struct ctx_t {
+    coinbase::crypto::rsa_prv_key_t sk;
+  } ctx;
+
+  const curve_id curve = curve_id::secp256k1;
+  const buf_t label = buf_t("modulus-label");
+
+  std::array<uint8_t, 32> x_bytes{};
+  for (int i = 0; i < 32; i++) x_bytes[static_cast<size_t>(i)] = static_cast<uint8_t>(0x55 + i);
+  const mem_t x_mem(x_bytes.data(), static_cast<int>(x_bytes.size()));
+
+  buf_t generated_ek_blob;
+  buf_t dk_blob;
+  ASSERT_EQ(coinbase::api::pve::generate_base_pke_rsa_keypair(generated_ek_blob, dk_blob), SUCCESS);
+  ASSERT_EQ(parse_rsa_prv_from_dk_blob(dk_blob, ctx.sk), SUCCESS);
+
+  const buf_t modulus = ctx.sk.get_n().to_bin(coinbase::crypto::RSA_KEY_LENGTH / 8);
+  buf_t ek_from_modulus;
+  ASSERT_EQ(coinbase::api::pve::base_pke_rsa_ek_from_modulus(modulus, ek_from_modulus), SUCCESS);
+
+  buf_t ct;
+  ASSERT_EQ(coinbase::api::pve::encrypt(curve, ek_from_modulus, label, x_mem, ct), SUCCESS);
+
+  const buf_t Q_expected = expected_Q(curve, x_mem);
+  ASSERT_EQ(coinbase::api::pve::verify(curve, ek_from_modulus, ct, Q_expected, label), SUCCESS);
+
+  coinbase::api::pve::rsa_oaep_hsm_decap_cb_t cb;
+  cb.ctx = &ctx;
+  cb.decap = +[](void* c, mem_t /*dk_handle*/, mem_t kem_ct, buf_t& out_kem_ss) -> error_t {
+    auto* ctxp = static_cast<ctx_t*>(c);
+    return ctxp->sk.decrypt_oaep(kem_ct, coinbase::crypto::hash_e::sha256, coinbase::crypto::hash_e::sha256, mem_t(),
+                                 out_kem_ss);
+  };
+
+  buf_t x_out;
+  ASSERT_EQ(coinbase::api::pve::decrypt_rsa_oaep_hsm(curve, buf_t("hsm-handle"), ek_from_modulus, ct, label, cb, x_out),
+            SUCCESS);
+  EXPECT_EQ(x_out, buf_t(x_mem));
+}
+
 TEST(ApiPve, DecryptEciesP256Hsm_UsesCallback) {
   struct ctx_t {
     coinbase::crypto::ecc_prv_key_t sk;
@@ -343,6 +407,72 @@ TEST(ApiPve, DecryptEciesP256Hsm_UsesCallback) {
                                                        x_out),
             SUCCESS);
   EXPECT_EQ(x_out, buf_t(x_mem));
+}
+
+TEST(ApiPve, RsaOaepHsmBasePkeAdapterEncryptsForCallbackDecrypt) {
+  struct ctx_t {
+    coinbase::crypto::rsa_prv_key_t sk;
+  } ctx;
+
+  buf_t ek_blob;
+  buf_t dk_blob;
+  ASSERT_EQ(coinbase::api::pve::generate_base_pke_rsa_keypair(ek_blob, dk_blob), SUCCESS);
+  ASSERT_EQ(parse_rsa_prv_from_dk_blob(dk_blob, ctx.sk), SUCCESS);
+
+  coinbase::api::pve::rsa_oaep_hsm_decap_cb_t cb;
+  cb.ctx = &ctx;
+  cb.decap = +[](void* c, mem_t /*dk_handle*/, mem_t kem_ct, buf_t& out_kem_ss) -> error_t {
+    auto* ctxp = static_cast<ctx_t*>(c);
+    return ctxp->sk.decrypt_oaep(kem_ct, coinbase::crypto::hash_e::sha256, coinbase::crypto::hash_e::sha256, mem_t(),
+                                 out_kem_ss);
+  };
+
+  const coinbase::api::pve::detail::rsa_oaep_hsm_base_pke_t base_pke(cb);
+  const buf_t label = buf_t("base-pke-label");
+  const buf_t plain = buf_t("plaintext");
+  const buf_t rho = coinbase::crypto::sha256_t::hash(mem_t("rsa hsm adapter rho"));
+
+  buf_t ct;
+  ASSERT_EQ(base_pke.encrypt(ek_blob, label, plain, rho, ct), SUCCESS);
+
+  buf_t out_plain;
+  ASSERT_EQ(base_pke.decrypt(buf_t("hsm-handle"), label, ct, out_plain), SUCCESS);
+  EXPECT_EQ(out_plain, plain);
+}
+
+TEST(ApiPve, EciesP256HsmBasePkeAdapterEncryptsForCallbackDecrypt) {
+  struct ctx_t {
+    coinbase::crypto::ecc_prv_key_t sk;
+  } ctx;
+
+  buf_t ek_blob;
+  buf_t dk_blob;
+  ASSERT_EQ(coinbase::api::pve::generate_base_pke_ecies_p256_keypair(ek_blob, dk_blob), SUCCESS);
+  ASSERT_EQ(parse_ecies_prv_from_dk_blob(dk_blob, ctx.sk), SUCCESS);
+
+  coinbase::api::pve::ecies_p256_hsm_ecdh_cb_t cb;
+  cb.ctx = &ctx;
+  cb.ecdh = +[](void* c, mem_t /*dk_handle*/, mem_t kem_ct, buf_t& out_dh_x32) -> error_t {
+    auto* ctxp = static_cast<ctx_t*>(c);
+    coinbase::crypto::ecc_point_t E;
+    error_t rv = E.from_oct(coinbase::crypto::curve_p256, kem_ct);
+    if (rv) return rv;
+    if (rv = coinbase::crypto::curve_p256.check(E)) return rv;
+    out_dh_x32 = ctxp->sk.ecdh(E);
+    return SUCCESS;
+  };
+
+  const coinbase::api::pve::detail::ecies_p256_hsm_base_pke_t base_pke(ctx.sk.pub().to_oct(), cb);
+  const buf_t label = buf_t("base-pke-label");
+  const buf_t plain = buf_t("plaintext");
+  const buf_t rho = coinbase::crypto::sha256_t::hash(mem_t("ecies hsm adapter rho"));
+
+  buf_t ct;
+  ASSERT_EQ(base_pke.encrypt(ek_blob, label, plain, rho, ct), SUCCESS);
+
+  buf_t out_plain;
+  ASSERT_EQ(base_pke.decrypt(buf_t("hsm-handle"), label, ct, out_plain), SUCCESS);
+  EXPECT_EQ(out_plain, plain);
 }
 
 TEST(ApiPve, VerifyRejectsWrongLabel) {
@@ -460,6 +590,61 @@ TEST(ApiPveNeg, EncryptGarbageEk) {
   buf_t ct;
   dylog_disable_scope_t no_log_err;
   EXPECT_NE(coinbase::api::pve::encrypt(curve_id::secp256k1, mem_t(garbage, 4), label, x_mem, ct), SUCCESS);
+}
+
+TEST(ApiPveNeg, BuiltinRsaRejectsWrongModulusBitsInRawKeyBlobs) {
+  using namespace coinbase::api::pve;
+  const buf_t label("label"), plain("plain");
+  const buf_t rho = coinbase::crypto::gen_random(32);
+  const rsa_oaep_hsm_decap_cb_t cb{};
+  const detail::rsa_oaep_hsm_base_pke_t hsm(cb);
+  dylog_disable_scope_t no_log_err;
+  for (int bits : {1024, 2040, 2047, 2048, 2049, 4096, 16384}) {
+    SCOPED_TRACE(bits);
+    forged_rsa_ek_blob_v1_t forged;
+    forged.e = 65537;
+    forged.n = (coinbase::crypto::bn_t(1) << (bits - 1)) + 1;
+    const buf_t ek = coinbase::convert(forged);
+    detail::base_pke_ek_blob_v1_t parsed;
+    buf_t ct;
+    const error_t expected = bits == 2048 ? SUCCESS : E_BADARG;
+    EXPECT_EQ(detail::parse_ek_blob(ek, parsed), expected);
+    EXPECT_EQ(base_pke_default().encrypt(ek, label, plain, rho, ct), expected);
+    EXPECT_EQ(hsm.encrypt(ek, label, plain, rho, ct), expected);
+    if (bits != 2048) {
+      EXPECT_EQ(encrypt(curve_id::secp256k1, ek, label, plain, ct), E_BADARG);
+    }
+  }
+}
+
+TEST(ApiPveNeg, BuiltinRsaRejectsWrongModulusBitsInPrivateKeyBlob) {
+  coinbase::api::pve::detail::base_pke_dk_blob_v1_t blob, parsed;
+  blob.rsa_dk.generate(3072);
+  const buf_t dk = coinbase::convert(blob);
+  dylog_disable_scope_t no_log_err;
+  EXPECT_EQ(coinbase::api::pve::detail::parse_dk_blob(dk, parsed), E_BADARG);
+  buf_t plain;
+  EXPECT_EQ(coinbase::api::pve::base_pke_default().decrypt(dk, buf_t("label"), buf_t("ct"), plain), E_BADARG);
+}
+
+TEST(ApiPveNeg, RsaModulusImporterRejectsShortBitLengthIn256Bytes) {
+  std::array<uint8_t, 256> modulus{};
+  modulus[0] = 0x40;  // 2047 bits, despite the 256-byte encoding.
+  modulus.back() = 1;
+  buf_t ek;
+  EXPECT_EQ(coinbase::api::pve::base_pke_rsa_ek_from_modulus(mem_t(modulus.data(), 256), ek), E_BADARG);
+}
+
+TEST(ApiPveNeg, RsaModulusImporterRejectsEvenModulus) {
+  std::array<uint8_t, 256> modulus{};
+  modulus[0] = 0x80;  // 2048 bits, but even: the RSA key parser would reject it later.
+  buf_t ek;
+  dylog_disable_scope_t no_log_err;
+  EXPECT_EQ(coinbase::api::pve::base_pke_rsa_ek_from_modulus(mem_t(modulus.data(), 256), ek), E_BADARG);
+  modulus.back() = 1;  // Odd control: accepted, and the resulting blob parses under the same policy.
+  ASSERT_EQ(coinbase::api::pve::base_pke_rsa_ek_from_modulus(mem_t(modulus.data(), 256), ek), SUCCESS);
+  coinbase::api::pve::detail::base_pke_ek_blob_v1_t parsed;
+  EXPECT_EQ(coinbase::api::pve::detail::parse_ek_blob(ek, parsed), SUCCESS);
 }
 
 TEST(ApiPveNeg, EncryptRejectsRsaEkWithInvalidExponent) {

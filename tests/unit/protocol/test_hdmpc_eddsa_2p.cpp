@@ -172,4 +172,23 @@ TEST_F(HDMPC_EdDSA_2P, SignSequential) {
     }
   });
 }
+TEST_F(HDMPC_EdDSA_2P, DeriveRejectsHardenedIndexInNonHardenedPath) {
+  mpc_runner->run_2pc([](job_2p_t& job) {
+    key_share_eddsa_hdmpc_2p_t key;  // never used: validation happens before any key material is touched
+    key.curve = coinbase::crypto::curve_ed25519;
+
+    const uint32_t hard[] = {1, 2, 3};
+    const uint32_t bad[] = {0, bip32_path_t::hardened_bit};
+    bip32_path_t hardened_path(hard, 3);
+    std::vector<bip32_path_t> non_hardened_paths = {bip32_path_t(bad, 2)};
+
+    buf_t session_id = coinbase::crypto::gen_random(32);
+    std::vector<eddsa2pc::key_t> derived_keys;
+    error_t rv =
+        key_share_eddsa_hdmpc_2p_t::derive_keys(job, key, hardened_path, non_hardened_paths, session_id, derived_keys);
+    EXPECT_EQ(rv, E_BADARG);
+    EXPECT_TRUE(derived_keys.empty());
+  });
+}
+
 }  // namespace

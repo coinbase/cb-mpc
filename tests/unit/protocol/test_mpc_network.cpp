@@ -5,7 +5,7 @@
 
 #include <cbmpc/internal/core/log.h>
 #include <cbmpc/internal/crypto/elgamal.h>
-#include <cbmpc/internal/protocol/ecdsa_mp.h>
+#include <cbmpc/internal/protocol/ecdsa_mp_hlnr.h>
 
 #include "utils/local_network/mpc_tester.h"
 #include "utils/local_network/network_context.h"
@@ -122,12 +122,14 @@ class noop_transport_t final : public coinbase::api::data_transport_i {
   }
 
   error_t receive_all(const std::vector<coinbase::api::party_idx_t>& senders, std::vector<buf_t>& msgs) override {
+    receive_all_calls++;
     msgs.assign(senders.size(), last_msg.empty() ? buf_t("noop") : last_msg);
     return SUCCESS;
   }
 
   coinbase::api::party_idx_t last_receiver = -1;
   coinbase::api::party_idx_t last_sender = -1;
+  int receive_all_calls = 0;
   buf_t last_msg;
 };
 
@@ -135,16 +137,23 @@ TEST(MPCJob, PartySetAndAccessors) {
   party_set_t empty = party_set_t::empty();
   EXPECT_TRUE(empty.is_empty());
   EXPECT_FALSE(empty.has(1));
+  EXPECT_EQ(empty.count(), 0);
 
   party_set_t set = party_set_t::of(1);
   EXPECT_FALSE(set.is_empty());
   EXPECT_TRUE(set.has(1));
   EXPECT_FALSE(set.has(2));
+  EXPECT_EQ(set.count(), 1);
+  EXPECT_TRUE(empty.is_subset_of(set));
   set.add(2);
   EXPECT_TRUE(set.has(2));
+  EXPECT_EQ(set.count(), 2);
+  EXPECT_TRUE(party_set_t::of(1).is_subset_of(set));
+  EXPECT_FALSE(set.is_subset_of(party_set_t::of(1)));
   set.remove(1);
   EXPECT_FALSE(set.has(1));
   EXPECT_TRUE(set.has(2));
+  EXPECT_EQ(set.count(), 1);
 
   noop_transport_t transport;
   job_mp_t job(1, {"alice", "bob", "carol"}, transport);
@@ -156,6 +165,15 @@ TEST(MPCJob, PartySetAndAccessors) {
   EXPECT_EQ(job.get_pid(), crypto::pid_from_name("bob"));
   EXPECT_EQ(job.get_pid(2), crypto::pid_from_name("carol"));
   EXPECT_EQ(job.get_pids().size(), 3);
+
+  const std::set<crypto::pname_t> subset_names = {"alice", "carol"};
+  const party_set_t subset = job.make_subset(subset_names);
+  EXPECT_EQ(subset.count(), 2);
+  EXPECT_TRUE(subset.has(0));
+  EXPECT_TRUE(subset.has(2));
+  EXPECT_EQ(job.get_subset_names(subset), subset_names);
+  EXPECT_EQ(job.get_subset_pids(subset),
+            (std::vector<crypto::mpc_pid_t>{crypto::pid_from_name("alice"), crypto::pid_from_name("carol")}));
 
   job.set_transport(2, transport);
   EXPECT_EQ(job.get_party_idx(), 2);
@@ -178,6 +196,15 @@ TEST(MPCJob, TwoPartyReferenceTransportAccessors) {
   EXPECT_EQ(job.get_name(party_t::p2), "bob");
   EXPECT_EQ(job.get_pid(), crypto::pid_from_name("alice"));
   EXPECT_EQ(job.get_pid(party_t::p2), crypto::pid_from_name("bob"));
+}
+
+TEST(MPCJob, SingletonReceiveSetSkipsTransport) {
+  noop_transport_t transport;
+  job_mp_t job(1, {"alice", "bob"}, transport);
+  auto msg = job.uniform_msg<buf_t>(buf_t("self"));
+
+  EXPECT_EQ(job.group_message(party_set_t::empty(), party_set_t::of(1), msg), SUCCESS);
+  EXPECT_EQ(transport.receive_all_calls, 0);
 }
 
 TEST_F(Network2PC, BasicMessaging) {

@@ -1,11 +1,15 @@
 #include <gtest/gtest.h>
+#include <tuple>
 #include <utility>
 
+#include <cbmpc/internal/core/convert.h>
 #include <cbmpc/internal/core/log.h>
 #include <cbmpc/internal/crypto/base_paillier.h>
 
 #include "utils/test_macros.h"
 using namespace coinbase::crypto;
+using coinbase::buf_t;
+using coinbase::error_t;
 
 namespace {
 
@@ -154,6 +158,61 @@ TEST(Paillier, PublicKeyRebuildPreservesHomomorphicVerify) {
   const bn_t sum_cipher = public_paillier.add_ciphers(c1, c2, paillier_t::rerand_e::off);
   EXPECT_OK(public_paillier.verify_cipher(sum_cipher));
   EXPECT_EQ(private_paillier.decrypt(sum_cipher), m1 + m2);
+}
+
+// Mirrors the wire layout of `paillier_t::convert` so tests can craft arbitrary (malformed) private keys.
+struct raw_private_paillier_t {
+  bool has_private = true;
+  bn_t N, p, q;
+  void convert(coinbase::converter_t& c) { c.convert(has_private, N, p, q); }
+};
+
+buf_t encode_private_paillier(const bn_t& N, const bn_t& p, const bn_t& q) {
+  raw_private_paillier_t raw;
+  raw.N = N;
+  raw.p = p;
+  raw.q = q;
+  return coinbase::convert(raw);
+}
+
+TEST(Paillier, DeserializePrivateRejectsMalformedFactors) {
+  dylog_disable_scope_t no_log_err;
+  const bn_t big = (bn_t(1) << 4096) + 1;
+  const std::pair<bn_t, bn_t> cases[] = {
+      {0, 0},   {1, 1},     {1, 15},   // trivial factors
+      {2, 2},   {4, 7},     {3, 7},    // even factors, p * q != N
+      {-3, -5}, {big, big}, {3, big},  // negative or oversized factors
+  };
+  for (const auto& [p, q] : cases) {
+    SCOPED_TRACE(testing::Message() << "p=" << p << " q=" << q);
+    paillier_t paillier;
+    error_t rv = UNINITIALIZED_ERROR;
+    EXPECT_NO_THROW(rv = coinbase::convert(paillier, encode_private_paillier(15, p, q)));
+    EXPECT_NE(rv, SUCCESS);
+  }
+  // Consistent sizes, but gcd(p, q) != 1 or gcd(N, phi(N)) != 1.
+  for (const auto& [N, p, q] : {std::tuple<int, int, int>{25, 5, 5}, {21, 3, 7}}) {
+    paillier_t paillier;
+    error_t rv = UNINITIALIZED_ERROR;
+    EXPECT_NO_THROW(rv = coinbase::convert(paillier, encode_private_paillier(N, p, q)));
+    EXPECT_NE(rv, SUCCESS);
+  }
+}
+
+TEST(Paillier, DeserializePrivateAcceptsConsistentFactors) {
+  paillier_t small;
+  ASSERT_EQ(coinbase::convert(small, encode_private_paillier(15, 3, 5)), SUCCESS);
+  EXPECT_TRUE(small.has_private_key());
+
+  paillier_t original;
+  original.generate();
+  const buf_t encoded = coinbase::convert(original);
+
+  paillier_t restored;
+  ASSERT_EQ(coinbase::convert(restored, encoded), SUCCESS);
+  EXPECT_TRUE(restored.has_private_key());
+  EXPECT_EQ(restored.get_N(), original.get_N());
+  EXPECT_EQ(restored.decrypt(original.encrypt(42)), 42);
 }
 
 }  // namespace

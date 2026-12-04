@@ -38,8 +38,8 @@ cbmpc_error_t cbmpc_eddsa_mp_dkg_additive(const cbmpc_mp_job_t* job, cbmpc_curve
 // - The output key blob represents an access-structure key share and
 //   is not directly usable with `cbmpc_eddsa_mp_sign_additive`. Use `cbmpc_eddsa_mp_sign_ac`
 //   to sign with an online quorum (it derives additive shares internally).
-// - `sid_in` is the in/out session id used by the protocol; callers may pass
-//   `{NULL, 0}` and let the protocol derive one.
+// - The session id is derived by the protocol and returned in `out_sid`.
+//   `sid_in` is retained for ABI compatibility and must be `{NULL, 0}`.
 //
 // Ownership:
 // - On success, `out_ac_key_blob->data` and `out_sid->data` are allocated by
@@ -75,15 +75,36 @@ cbmpc_error_t cbmpc_eddsa_mp_refresh_additive(const cbmpc_mp_job_t* job, cmem_t 
 // - The output key blob represents an access-structure key share and
 //   is not directly usable with `cbmpc_eddsa_mp_sign_additive`. Use `cbmpc_eddsa_mp_sign_ac`
 //   to sign with an online quorum (it derives additive shares internally).
-// - `sid_in` is the in/out session id used by the refresh protocol; callers may
-//   pass `{NULL, 0}` and let the protocol derive one. If `sid_out` is non-NULL, it
-//   will receive the session id used.
+// - The session id is derived by the protocol. `sid_in` is retained for ABI
+//   compatibility and must be `{NULL, 0}`. If `sid_out` is non-NULL, it receives
+//   the derived session id.
 //
 // Ownership: same as `cbmpc_eddsa_mp_refresh_additive`.
 cbmpc_error_t cbmpc_eddsa_mp_refresh_ac(const cbmpc_mp_job_t* job, cmem_t sid_in, cmem_t ac_key_blob,
                                         const cbmpc_access_structure_t* access_structure,
                                         const char* const* quorum_party_names, int quorum_party_names_count,
                                         cmem_t* sid_out, cmem_t* out_new_ac_key_blob);
+
+// Change the access structure protecting a threshold DKG key without changing
+// its public key.
+//
+// `job->party_names` must be exactly the union of `quorum_party_names` and the
+// leaves of `new_access_structure`. Old-structure parties provide their
+// `old_ac_key_blob`; new-only parties pass `{NULL, 0}`. New-structure parties
+// receive a key blob, while active old-only parties receive `{NULL, 0}`.
+// `out_new_ac_key_blob` and `out_sid` must point to initialized, distinct
+// `cmem_t` objects; initializing them to `{NULL, 0}` is recommended.
+// Any buffers they describe on entry must not overlap `old_ac_key_blob`.
+// On either kind of overlap, the function returns `E_BADARG` without modifying the outputs.
+//
+// On success, both outputs are library-owned allocations and must be freed with
+// `cbmpc_cmem_free(...)`. For distinct, non-null output pointers, other failures
+// set both outputs to `{NULL, 0}`.
+cbmpc_error_t cbmpc_eddsa_mp_change_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curve, cmem_t old_ac_key_blob,
+                                       const cbmpc_access_structure_t* old_access_structure,
+                                       const cbmpc_access_structure_t* new_access_structure,
+                                       const char* const* quorum_party_names, int quorum_party_names_count,
+                                       cmem_t* out_new_ac_key_blob, cmem_t* out_sid);
 
 // Sign a message with EdDSA-MP (Ed25519). Outputs a 64-byte signature (R || s) on `sig_receiver`.
 //
@@ -98,7 +119,8 @@ cbmpc_error_t cbmpc_eddsa_mp_sign_additive(const cbmpc_mp_job_t* job, cmem_t key
                                            cmem_t* sig_out);
 
 // Sign a message with EdDSA-MP (Ed25519) using an access-structure key share (from
-// `cbmpc_eddsa_mp_dkg_ac` / `cbmpc_eddsa_mp_refresh_ac`).
+// `cbmpc_eddsa_mp_dkg_ac` / `cbmpc_eddsa_mp_refresh_ac` /
+// `cbmpc_eddsa_mp_change_ac`).
 //
 // This API first derives an additive-share signing key for the **online** signing
 // parties in `job->party_names` and then runs the normal `cbmpc_eddsa_mp_sign_additive`

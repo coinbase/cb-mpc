@@ -222,6 +222,19 @@ TEST(Buf256Test, Shifts) {
   EXPECT_EQ((d >> 129).hi, ZERO128);
 }
 
+TEST(Buf256Test, CompoundShiftsMatchValueShifts) {
+  const auto value = buf256_t::make(buf128_t::make(0x0123456789ABCDEFULL, 0x0FEDCBA987654321ULL),
+                                    buf128_t::make(0x1111222233334444ULL, 0x5555666677778888ULL));
+
+  buf256_t left = value;
+  left <<= 13;
+  EXPECT_EQ(left, value << 13);
+
+  buf256_t right = value;
+  right >>= 17;
+  EXPECT_EQ(right, value >> 17);
+}
+
 TEST(Buf256Test, ReverseBytes) {
   buf128_t lo = buf128_t::make(0x1122334455667788ULL, 0x99AABBCCDDEEFF00ULL);
   buf128_t hi = buf128_t::make(0x0001020304050607ULL, 0x08090A0B0C0D0E0FULL);

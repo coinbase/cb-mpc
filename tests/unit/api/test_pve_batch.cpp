@@ -1,11 +1,15 @@
 #include <array>
 #include <gtest/gtest.h>
 
+#include <cbmpc/api/curve_util.h>
 #include <cbmpc/api/pve_base_pke.h>
+#include <cbmpc/api/pve_batch_ac.h>
 #include <cbmpc/api/pve_batch_single_recipient.h>
 #include <cbmpc/core/macros.h>
+#include <cbmpc/internal/core/convert.h>
 #include <cbmpc/internal/core/log.h>
 #include <cbmpc/internal/crypto/base_ecc.h>
+#include <cbmpc/internal/crypto/base_rsa.h>
 
 namespace {
 
@@ -60,7 +64,92 @@ class first_decrypt_fails_base_pke_t final : public coinbase::api::pve::base_pke
   mutable int decrypt_calls_ = 0;
 };
 
+// Mirror of the cbmpc base-PKE key blob format used by `coinbase::api::pve`.
+// Test-only plumbing so HSM callback tests can decapsulate with software keys.
+constexpr uint32_t base_pke_key_blob_version_v1 = 1;
+enum class base_pke_key_type_v1 : uint32_t {
+  rsa_oaep_2048 = 1,
+  ecies_p256 = 2,
+};
+
+struct base_pke_dk_blob_v1_t {
+  uint32_t version = base_pke_key_blob_version_v1;
+  uint32_t key_type = static_cast<uint32_t>(base_pke_key_type_v1::rsa_oaep_2048);
+
+  coinbase::crypto::rsa_prv_key_t rsa_dk;
+  coinbase::crypto::ecc_prv_key_t ecies_dk;
+
+  void convert(coinbase::converter_t& c) {
+    c.convert(version, key_type);
+    switch (static_cast<base_pke_key_type_v1>(key_type)) {
+      case base_pke_key_type_v1::rsa_oaep_2048:
+        c.convert(rsa_dk);
+        return;
+      case base_pke_key_type_v1::ecies_p256:
+        c.convert(ecies_dk);
+        return;
+      default:
+        c.set_error();
+        return;
+    }
+  }
+};
+
+static error_t parse_rsa_prv_from_dk_blob(mem_t dk_blob, coinbase::crypto::rsa_prv_key_t& out_sk) {
+  base_pke_dk_blob_v1_t blob;
+  error_t rv = coinbase::convert(blob, dk_blob);
+  if (rv) return rv;
+  if (blob.version != base_pke_key_blob_version_v1) return E_FORMAT;
+  if (static_cast<base_pke_key_type_v1>(blob.key_type) != base_pke_key_type_v1::rsa_oaep_2048) return E_BADARG;
+  out_sk = blob.rsa_dk;
+  return SUCCESS;
+}
+
+static error_t parse_ecies_prv_from_dk_blob(mem_t dk_blob, coinbase::crypto::ecc_prv_key_t& out_sk) {
+  base_pke_dk_blob_v1_t blob;
+  error_t rv = coinbase::convert(blob, dk_blob);
+  if (rv) return rv;
+  if (blob.version != base_pke_key_blob_version_v1) return E_FORMAT;
+  if (static_cast<base_pke_key_type_v1>(blob.key_type) != base_pke_key_type_v1::ecies_p256) return E_BADARG;
+  out_sk = blob.ecies_dk;
+  return SUCCESS;
+}
+
 }  // namespace
+
+TEST(ApiPveBatch, CompressedPointPolicyMatchesBatchAndAc) {
+  using namespace coinbase::api;
+  const toy_base_pke_t base_pke;
+  const buf_t ek("ek"), label("label");
+  const uint8_t x = 1;
+  const std::vector<mem_t> xs{mem_t(&x, 1)};
+  const auto ac = access_structure_t::Threshold(2, {access_structure_t::leaf("p1"), access_structure_t::leaf("p2")});
+  const pve::leaf_keys_t keys{{"p1", ek}, {"p2", ek}};
+  for (const auto cid : {curve_id::p256, curve_id::secp256k1, curve_id::ed25519}) {
+    SCOPED_TRACE(static_cast<int>(cid));
+    const auto curve = detail::to_internal_curve(cid);
+    const coinbase::crypto::ecc_point_t point = coinbase::crypto::bn_t(1) * curve.generator();
+    const buf_t compressed = point.to_compressed_bin();
+    buf_t batch_ct, ac_ct;
+    ASSERT_EQ(pve::encrypt_batch(base_pke, cid, ek, label, xs, batch_ct), SUCCESS);
+    ASSERT_EQ(pve::encrypt_ac(base_pke, cid, ac, keys, label, xs, ac_ct), SUCCESS);
+    EXPECT_EQ(pve::verify_batch(base_pke, cid, ek, batch_ct, {compressed}, label), SUCCESS);
+    EXPECT_EQ(pve::verify_ac(base_pke, cid, ac, keys, ac_ct, {compressed}, label), SUCCESS);
+    buf_t oversized = compressed + buf_t("x");
+    if (cid != curve_id::ed25519) {
+      oversized = point.to_bin();  // Previously accepted 65-byte uncompressed SEC1 encoding.
+      ASSERT_EQ(oversized.size(), 65);
+    }
+    EXPECT_EQ(pve::verify_batch(base_pke, cid, ek, batch_ct, {oversized}, label), E_RANGE);
+    EXPECT_EQ(pve::verify_ac(base_pke, cid, ac, keys, ac_ct, {oversized}, label), E_RANGE);
+  }
+}
+
+TEST(ApiPveBatch, VerifyRejectsOversizedCountBeforeOtherInputs) {
+  const std::vector<mem_t> points(coinbase::converter_t::MAX_CONTAINER_ELEMENTS + 1);
+  EXPECT_EQ(coinbase::api::pve::verify_batch(curve_id::secp256k1, {}, {}, points, {}), E_RANGE);
+  EXPECT_EQ(coinbase::api::pve::verify_ac(curve_id::secp256k1, {}, {}, {}, points, {}), E_RANGE);
+}
 
 TEST(ApiPveBatch, EncVerDec_DefBasePke_RsaBlob) {
   const curve_id curve = curve_id::secp256k1;
@@ -146,6 +235,94 @@ TEST(ApiPveBatch, DecryptContinuesAfterRowDecryptFailure) {
   std::vector<buf_t> xs_out;
   ASSERT_EQ(coinbase::api::pve::decrypt_batch(base_pke, curve, dk, ek, ct, label, xs_out), SUCCESS);
   EXPECT_GE(base_pke.decrypt_calls(), 2);
+  ASSERT_EQ(xs_out.size(), static_cast<size_t>(n));
+  for (int i = 0; i < n; i++) EXPECT_EQ(xs_out[static_cast<size_t>(i)], buf_t(xs[static_cast<size_t>(i)]));
+}
+
+TEST(ApiPveBatch, DecryptRsaOaepHsm_UsesCallback) {
+  struct ctx_t {
+    coinbase::crypto::rsa_prv_key_t sk;
+  } ctx;
+
+  const curve_id curve = curve_id::secp256k1;
+  const buf_t label = buf_t("label");
+
+  constexpr int n = 3;
+  std::array<std::array<uint8_t, 32>, n> xs_bytes{};
+  for (int i = 0; i < n; i++) {
+    for (int j = 0; j < 32; j++)
+      xs_bytes[static_cast<size_t>(i)][static_cast<size_t>(j)] = static_cast<uint8_t>(0x41 + i + j);
+  }
+  std::vector<mem_t> xs;
+  xs.reserve(n);
+  for (int i = 0; i < n; i++) xs.emplace_back(xs_bytes[static_cast<size_t>(i)].data(), 32);
+
+  buf_t ek_blob;
+  buf_t dk_blob;
+  ASSERT_EQ(coinbase::api::pve::generate_base_pke_rsa_keypair(ek_blob, dk_blob), SUCCESS);
+  ASSERT_EQ(parse_rsa_prv_from_dk_blob(dk_blob, ctx.sk), SUCCESS);
+
+  buf_t ct;
+  ASSERT_EQ(coinbase::api::pve::encrypt_batch(curve, ek_blob, label, xs, ct), SUCCESS);
+
+  coinbase::api::pve::rsa_oaep_hsm_decap_cb_t cb;
+  cb.ctx = &ctx;
+  cb.decap = +[](void* c, mem_t /*dk_handle*/, mem_t kem_ct, buf_t& out_kem_ss) -> error_t {
+    auto* ctxp = static_cast<ctx_t*>(c);
+    return ctxp->sk.decrypt_oaep(kem_ct, coinbase::crypto::hash_e::sha256, coinbase::crypto::hash_e::sha256, mem_t(),
+                                 out_kem_ss);
+  };
+
+  std::vector<buf_t> xs_out;
+  ASSERT_EQ(coinbase::api::pve::decrypt_batch_rsa_oaep_hsm(curve, /*dk_handle=*/buf_t("hsm-handle"), ek_blob, ct, label,
+                                                           cb, xs_out),
+            SUCCESS);
+  ASSERT_EQ(xs_out.size(), static_cast<size_t>(n));
+  for (int i = 0; i < n; i++) EXPECT_EQ(xs_out[static_cast<size_t>(i)], buf_t(xs[static_cast<size_t>(i)]));
+}
+
+TEST(ApiPveBatch, DecryptEciesP256Hsm_UsesCallback) {
+  struct ctx_t {
+    coinbase::crypto::ecc_prv_key_t sk;
+  } ctx;
+
+  const curve_id curve = curve_id::secp256k1;
+  const buf_t label = buf_t("label");
+
+  constexpr int n = 3;
+  std::array<std::array<uint8_t, 32>, n> xs_bytes{};
+  for (int i = 0; i < n; i++) {
+    for (int j = 0; j < 32; j++)
+      xs_bytes[static_cast<size_t>(i)][static_cast<size_t>(j)] = static_cast<uint8_t>(0x62 + i + j);
+  }
+  std::vector<mem_t> xs;
+  xs.reserve(n);
+  for (int i = 0; i < n; i++) xs.emplace_back(xs_bytes[static_cast<size_t>(i)].data(), 32);
+
+  buf_t ek_blob;
+  buf_t dk_blob;
+  ASSERT_EQ(coinbase::api::pve::generate_base_pke_ecies_p256_keypair(ek_blob, dk_blob), SUCCESS);
+  ASSERT_EQ(parse_ecies_prv_from_dk_blob(dk_blob, ctx.sk), SUCCESS);
+
+  buf_t ct;
+  ASSERT_EQ(coinbase::api::pve::encrypt_batch(curve, ek_blob, label, xs, ct), SUCCESS);
+
+  coinbase::api::pve::ecies_p256_hsm_ecdh_cb_t cb;
+  cb.ctx = &ctx;
+  cb.ecdh = +[](void* c, mem_t /*dk_handle*/, mem_t kem_ct, buf_t& out_dh_x32) -> error_t {
+    auto* ctxp = static_cast<ctx_t*>(c);
+    coinbase::crypto::ecc_point_t E;
+    error_t rv = E.from_oct(coinbase::crypto::curve_p256, kem_ct);
+    if (rv) return rv;
+    if (rv = coinbase::crypto::curve_p256.check(E)) return rv;
+    out_dh_x32 = ctxp->sk.ecdh(E);
+    return SUCCESS;
+  };
+
+  std::vector<buf_t> xs_out;
+  ASSERT_EQ(coinbase::api::pve::decrypt_batch_ecies_p256_hsm(curve, /*dk_handle=*/buf_t("hsm-handle"), ek_blob, ct,
+                                                             label, cb, xs_out),
+            SUCCESS);
   ASSERT_EQ(xs_out.size(), static_cast<size_t>(n));
   for (int i = 0; i < n; i++) EXPECT_EQ(xs_out[static_cast<size_t>(i)], buf_t(xs[static_cast<size_t>(i)]));
 }

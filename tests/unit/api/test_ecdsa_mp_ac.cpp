@@ -4,6 +4,8 @@
 #include <vector>
 
 #include <cbmpc/api/ecdsa_mp.h>
+#include <cbmpc/api/eddsa_mp.h>
+#include <cbmpc/api/schnorr_mp.h>
 #include <cbmpc/core/access_structure.h>
 #include <cbmpc/internal/core/log.h>
 #include <cbmpc/internal/crypto/base_ecc.h>
@@ -50,6 +52,76 @@ static buf_t make_msg_hash32() {
 }
 
 }  // namespace
+
+TEST(ApiRefreshAc, RejectsKeyBlobSidOverlap) {
+  using refresh_ac_fn_t = error_t (*)(const job_mp_t&, buf_t&, mem_t, const coinbase::api::access_structure_t&,
+                                      const std::vector<std::string_view>&, buf_t&);
+  const refresh_ac_fn_t refresh_functions[] = {
+      coinbase::api::ecdsa_mp::refresh_ac,
+      coinbase::api::eddsa_mp::refresh_ac,
+      coinbase::api::schnorr_mp::refresh_ac,
+  };
+
+  failing_transport_t transport;
+  job_mp_t job{0, {"p0", "p1"}, transport};
+  const coinbase::api::access_structure_t ac;
+  const std::vector<std::string_view> quorum;
+
+  for (const auto refresh_ac : refresh_functions) {
+    buf_t sid(mem_t("old-key"));
+    buf_t new_key(mem_t("new-key"));
+    const buf_t sid_before = sid;
+    const buf_t new_key_before = new_key;
+
+    EXPECT_EQ(refresh_ac(job, sid, sid.range(1, sid.size() - 1), ac, quorum, new_key), E_BADARG);
+    EXPECT_EQ(sid, sid_before);
+    EXPECT_EQ(new_key, new_key_before);
+  }
+}
+
+TEST(ApiChangeAc, RejectsAllInputOutputOverlaps) {
+  using change_ac_fn_t =
+      error_t (*)(const job_mp_t&, curve_id, buf_t&, mem_t, const coinbase::api::access_structure_t&,
+                  const coinbase::api::access_structure_t&, const std::vector<std::string_view>&, buf_t&);
+  struct test_case_t {
+    change_ac_fn_t change_ac;
+    curve_id curve;
+  };
+  const test_case_t test_cases[] = {
+      {coinbase::api::ecdsa_mp::change_ac, curve_id::secp256k1},
+      {coinbase::api::eddsa_mp::change_ac, curve_id::ed25519},
+      {coinbase::api::schnorr_mp::change_ac, curve_id::secp256k1},
+  };
+
+  failing_transport_t transport;
+  job_mp_t job{0, {"p0", "p1"}, transport};
+  const coinbase::api::access_structure_t ac;
+  const std::vector<std::string_view> quorum;
+
+  for (const auto& test_case : test_cases) {
+    buf_t sid(mem_t("old-key"));
+    buf_t new_key(mem_t("new-key"));
+    const buf_t sid_before = sid;
+    const buf_t new_key_before = new_key;
+    EXPECT_EQ(test_case.change_ac(job, test_case.curve, sid, sid.range(1, sid.size() - 1), ac, ac, quorum, new_key),
+              E_BADARG);
+    EXPECT_EQ(sid, sid_before);
+    EXPECT_EQ(new_key, new_key_before);
+
+    sid = mem_t("sid");
+    new_key = mem_t("old-key");
+    const buf_t sid_before_second = sid;
+    const buf_t new_key_before_second = new_key;
+    EXPECT_EQ(test_case.change_ac(job, test_case.curve, sid, new_key, ac, ac, quorum, new_key), E_BADARG);
+    EXPECT_EQ(sid, sid_before_second);
+    EXPECT_EQ(new_key, new_key_before_second);
+
+    buf_t shared(mem_t("shared-output"));
+    const buf_t shared_before = shared;
+    EXPECT_EQ(test_case.change_ac(job, test_case.curve, shared, mem_t(), ac, ac, quorum, shared), E_BADARG);
+    EXPECT_EQ(shared, shared_before);
+  }
+}
 
 TEST(ApiEcdsaMpAc, DkgRefreshSign4p) {
   constexpr int n = 4;
@@ -165,6 +237,117 @@ TEST(ApiEcdsaMpAc, DkgRefreshSign4p) {
   ASSERT_GT(sigs2[0].size(), 0);
   EXPECT_EQ(sigs2[1].size(), 0);
   ASSERT_EQ(verify_key.verify(msg_hash, sigs2[0]), SUCCESS);
+}
+
+TEST(ApiEcdsaMpAc, ChangeAccessStructureAddsAndRemovesParties) {
+  // Phase 1: Generate a key under the old 2-of-3 access structure {p0, p1, p2}.
+  const std::vector<std::string> old_names = {"p0", "p1", "p2"};
+  std::vector<std::string_view> old_name_views;
+  for (const auto& name : old_names) old_name_views.emplace_back(name);
+  const auto old_ac = coinbase::api::access_structure_t::Threshold(
+      2, {coinbase::api::access_structure_t::leaf(old_names[0]), coinbase::api::access_structure_t::leaf(old_names[1]),
+          coinbase::api::access_structure_t::leaf(old_names[2])});
+  const std::vector<std::string_view> old_quorum = {old_names[0], old_names[1]};
+
+  auto old_peers = make_peers(static_cast<int>(old_names.size()));
+  auto old_transports = make_transports(old_peers);
+  std::vector<buf_t> old_key_blobs(old_names.size());
+  std::vector<buf_t> old_sids(old_names.size());
+  const buf_t sid_sentinel(mem_t("caller-supplied-sid"));
+  for (auto& sid : old_sids) sid = sid_sentinel;
+  std::vector<error_t> rvs;
+  run_mp(
+      old_peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), old_name_views, *old_transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::dkg_ac(job, curve_id::secp256k1, old_sids[static_cast<size_t>(i)], old_ac,
+                                               old_quorum, old_key_blobs[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  ASSERT_FALSE(old_sids[0].empty());
+  EXPECT_NE(old_sids[0], sid_sentinel);
+  for (size_t i = 1; i < old_sids.size(); i++) EXPECT_EQ(old_sids[0], old_sids[i]);
+
+  buf_t old_public_key;
+  ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(old_key_blobs[0], old_public_key), SUCCESS);
+
+  // Phase 2: Refresh the key without changing the old access structure.
+  std::vector<buf_t> refreshed_key_blobs(old_names.size());
+  std::vector<buf_t> refresh_sids(old_names.size());
+  for (auto& sid : refresh_sids) sid = sid_sentinel;
+  run_mp(
+      old_peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), old_name_views, *old_transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::refresh_ac(job, refresh_sids[static_cast<size_t>(i)],
+                                                   old_key_blobs[static_cast<size_t>(i)], old_ac, old_quorum,
+                                                   refreshed_key_blobs[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  ASSERT_FALSE(refresh_sids[0].empty());
+  EXPECT_NE(refresh_sids[0], sid_sentinel);
+  for (size_t i = 1; i < refresh_sids.size(); i++) EXPECT_EQ(refresh_sids[0], refresh_sids[i]);
+  old_key_blobs = std::move(refreshed_key_blobs);
+
+  // Phase 3: Change to {p1, p2, p3}, using old-key holders {p0, p1} as the active quorum.
+  const std::vector<std::string> caller_names = {"p0", "p1", "p2", "p3"};
+  std::vector<std::string_view> caller_name_views;
+  for (const auto& name : caller_names) caller_name_views.emplace_back(name);
+  const auto new_ac =
+      coinbase::api::access_structure_t::Threshold(2, {coinbase::api::access_structure_t::leaf(caller_names[1]),
+                                                       coinbase::api::access_structure_t::leaf(caller_names[2]),
+                                                       coinbase::api::access_structure_t::leaf(caller_names[3])});
+  const std::vector<std::string_view> change_quorum = {caller_names[0], caller_names[1]};
+
+  auto change_peers = make_peers(static_cast<int>(caller_names.size()));
+  auto change_transports = make_transports(change_peers);
+  std::vector<buf_t> new_key_blobs(caller_names.size());
+  std::vector<buf_t> change_sids(caller_names.size());
+  run_mp(
+      change_peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), caller_name_views, *change_transports[static_cast<size_t>(i)]};
+        const mem_t old_key_blob = i < static_cast<int>(old_key_blobs.size())
+                                       ? static_cast<mem_t>(old_key_blobs[static_cast<size_t>(i)])
+                                       : mem_t();
+        return coinbase::api::ecdsa_mp::change_ac(job, curve_id::secp256k1, change_sids[static_cast<size_t>(i)],
+                                                  old_key_blob, old_ac, new_ac, change_quorum,
+                                                  new_key_blobs[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  ASSERT_FALSE(change_sids[0].empty());
+  for (size_t i = 1; i < change_sids.size(); i++) EXPECT_EQ(change_sids[0], change_sids[i]);
+
+  EXPECT_TRUE(new_key_blobs[0].empty());
+  for (size_t i = 1; i < new_key_blobs.size(); i++) {
+    buf_t public_key;
+    ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(new_key_blobs[i], public_key), SUCCESS);
+    EXPECT_EQ(public_key, old_public_key);
+  }
+
+  // Phase 4: Sign under the new access structure and verify against the original public key.
+  const std::vector<std::string_view> signing_names = {caller_names[2], caller_names[3]};
+  auto sign_peers = make_peers(static_cast<int>(signing_names.size()));
+  auto sign_transports = make_transports(sign_peers);
+  const buf_t msg_hash = make_msg_hash32();
+  std::vector<buf_t> signatures(signing_names.size());
+  run_mp(
+      sign_peers,
+      [&](int i) {
+        job_mp_t job{static_cast<party_idx_t>(i), signing_names, *sign_transports[static_cast<size_t>(i)]};
+        return coinbase::api::ecdsa_mp::sign_ac(job, new_key_blobs[static_cast<size_t>(i) + 2], new_ac, msg_hash,
+                                                /*sig_receiver=*/0, signatures[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  ASSERT_FALSE(signatures[0].empty());
+
+  coinbase::crypto::ecc_point_t Q;
+  ASSERT_EQ(Q.from_bin(coinbase::crypto::curve_secp256k1, old_public_key), SUCCESS);
+  ASSERT_EQ(coinbase::crypto::ecc_pub_key_t(Q).verify(msg_hash, signatures[0]), SUCCESS);
 }
 
 TEST(ApiEcdsaMpAc, RejectsAccessStructureLeafMismatch) {
@@ -803,8 +986,11 @@ TEST(ApiEcdsaMpAc, SignRound3NullCurveElgComFromMaliciousPeerRejected) {
         job_mp_t job{static_cast<party_idx_t>(i), quorum_party_names,
                      i == 0 ? static_cast<data_transport_i&>(sign_t0) : static_cast<data_transport_i&>(sign_t1)};
         dylog_disable_scope_t no_log_err;
-        return coinbase::api::ecdsa_mp::sign_ac(job, key_blobs[static_cast<size_t>(i)], ac, msg_hash,
-                                                /*sig_receiver=*/0, sigs[static_cast<size_t>(i)]);
+        // This test tampers with HLNR round-3 ElGamal commitments, so it must select HLNR
+        // explicitly: the default protocol for `sign_ac` is cb-DKLs, which has no such round.
+        return coinbase::api::ecdsa_mp::sign_ac_using_protocol(
+            job, key_blobs[static_cast<size_t>(i)], ac, msg_hash,
+            /*sig_receiver=*/0, coinbase::api::ecdsa_mp::signing_protocol::hlnr, sigs[static_cast<size_t>(i)]);
       },
       sign_rvs);
 
@@ -966,8 +1152,9 @@ TEST(ApiEcdsaMpAc, NegSignAcEmptyKeyBlob) {
       coinbase::api::access_structure_t::leaf(names[1]),
   });
   buf_t msg_hash = make_msg_hash32();
-  buf_t sig;
+  buf_t sig = mem_t::from_string("stale signature");
   EXPECT_NE(coinbase::api::ecdsa_mp::sign_ac(job, mem_t(), ac, msg_hash, /*sig_receiver=*/0, sig), SUCCESS);
+  EXPECT_TRUE(sig.empty());
 }
 
 TEST(ApiEcdsaMpAc, NegSignAcGarbageKeyBlob) {
@@ -1290,4 +1477,140 @@ TEST_F(ApiEcdsaMpAcNegWithBlobs, NegAttachAllZeroPublicShare) {
   uint8_t zero_point[33] = {};
   buf_t out;
   EXPECT_NE(coinbase::api::ecdsa_mp::attach_private_scalar(pub_blob, x, mem_t(zero_point, 33), out), SUCCESS);
+}
+
+// ==========================================================================
+// Refresh outputs on failure: cleared, unless they alias the input blob (in-place).
+// ==========================================================================
+
+class ApiEcdsaMpRefreshOutput : public ::testing::Test {
+ protected:
+  static const std::vector<std::string_view>& names() {
+    static const std::vector<std::string_view> v = {"p0", "p1"};
+    return v;
+  }
+  static coinbase::api::access_structure_t ac() {
+    return coinbase::api::access_structure_t::And(
+        {coinbase::api::access_structure_t::leaf("p0"), coinbase::api::access_structure_t::leaf("p1")});
+  }
+
+  // Runs `f(job, i)` for both parties over local transports and returns each party's result.
+  template <typename F>
+  static std::vector<error_t> run_parties(F&& f) {
+    std::vector<std::shared_ptr<mpc_net_context_t>> peers;
+    for (int i = 0; i < 2; i++) peers.push_back(std::make_shared<mpc_net_context_t>(i));
+    for (const auto& p : peers) p->init_with_peers(peers);
+    std::vector<std::shared_ptr<local_api_transport_t>> transports;
+    for (const auto& p : peers) transports.push_back(std::make_shared<local_api_transport_t>(p));
+    std::vector<error_t> rvs;
+    run_mp(
+        peers,
+        [&](int i) {
+          job_mp_t job{static_cast<party_idx_t>(i), names(), *transports[static_cast<size_t>(i)]};
+          return f(job, static_cast<size_t>(i));
+        },
+        rvs);
+    return rvs;
+  }
+
+  static void SetUpTestSuite() {
+    additive_.resize(2);
+    ac_.resize(2);
+    std::vector<buf_t> sids(2);
+    for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+           return coinbase::api::ecdsa_mp::dkg_additive(job, curve_id::secp256k1, additive_[i], sids[i]);
+         }))
+      ASSERT_EQ(rv, SUCCESS);
+    const auto access = ac();
+    for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+           return coinbase::api::ecdsa_mp::dkg_ac(job, curve_id::secp256k1, sids[i], access, names(), ac_[i]);
+         }))
+      ASSERT_EQ(rv, SUCCESS);
+  }
+
+  static std::vector<buf_t> additive_;
+  static std::vector<buf_t> ac_;
+};
+std::vector<buf_t> ApiEcdsaMpRefreshOutput::additive_;
+std::vector<buf_t> ApiEcdsaMpRefreshOutput::ac_;
+
+TEST_F(ApiEcdsaMpRefreshOutput, RefreshAdditiveFailureOutputs) {
+  failing_transport_t t;
+  job_mp_t job{/*self=*/0, names(), t};
+  {
+    // Protocol failure on an in-place call keeps the old share.
+    buf_t sid, blob = additive_[0];
+    EXPECT_NE(coinbase::api::ecdsa_mp::refresh_additive(job, sid, blob, blob), SUCCESS);
+    EXPECT_EQ(blob, additive_[0]);
+  }
+  {
+    // Protocol failure with a separate output clears it.
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::ecdsa_mp::refresh_additive(job, sid, additive_[0], out), SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+  {
+    // Validation failure with a separate output clears it.
+    const uint8_t garbage[] = {0xde, 0xad, 0xbe, 0xef};
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::ecdsa_mp::refresh_additive(job, sid, coinbase::mem_t(garbage, sizeof(garbage)), out),
+              SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+}
+
+TEST_F(ApiEcdsaMpRefreshOutput, RefreshAcFailureOutputs) {
+  failing_transport_t t;
+  job_mp_t job{/*self=*/0, names(), t};
+  const auto access = ac();
+  {
+    buf_t sid, blob = ac_[0];
+    EXPECT_NE(coinbase::api::ecdsa_mp::refresh_ac(job, sid, blob, access, names(), blob), SUCCESS);
+    EXPECT_EQ(blob, ac_[0]);
+  }
+  {
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(coinbase::api::ecdsa_mp::refresh_ac(job, sid, ac_[0], access, names(), out), SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+  {
+    const uint8_t garbage[] = {0xde, 0xad, 0xbe, 0xef};
+    buf_t sid, out(coinbase::mem_t::from_string("stale key blob"));
+    EXPECT_NE(
+        coinbase::api::ecdsa_mp::refresh_ac(job, sid, coinbase::mem_t(garbage, sizeof(garbage)), access, names(), out),
+        SUCCESS);
+    EXPECT_TRUE(out.empty());
+  }
+}
+
+TEST_F(ApiEcdsaMpRefreshOutput, RefreshInPlaceSucceeds) {
+  buf_t pub_old;
+  ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(additive_[0], pub_old), SUCCESS);
+
+  std::vector<buf_t> blobs = additive_;
+  std::vector<buf_t> sids(2);
+  for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+         return coinbase::api::ecdsa_mp::refresh_additive(job, sids[i], blobs[i], blobs[i]);
+       }))
+    ASSERT_EQ(rv, SUCCESS);
+
+  std::vector<buf_t> ac_blobs = ac_;
+  std::vector<buf_t> ac_sids(2);
+  const auto access = ac();
+  for (auto rv : run_parties([&](const job_mp_t& job, size_t i) {
+         return coinbase::api::ecdsa_mp::refresh_ac(job, ac_sids[i], ac_blobs[i], access, names(), ac_blobs[i]);
+       }))
+    ASSERT_EQ(rv, SUCCESS);
+
+  buf_t pub_ac_old;
+  ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(ac_[0], pub_ac_old), SUCCESS);
+  for (size_t i = 0; i < 2; i++) {
+    EXPECT_NE(blobs[i], additive_[i]);
+    EXPECT_NE(ac_blobs[i], ac_[i]);
+    buf_t pub, pub_ac;
+    ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(blobs[i], pub), SUCCESS);
+    ASSERT_EQ(coinbase::api::ecdsa_mp::get_public_key_compressed(ac_blobs[i], pub_ac), SUCCESS);
+    EXPECT_EQ(pub, pub_old);
+    EXPECT_EQ(pub_ac, pub_ac_old);
+  }
 }

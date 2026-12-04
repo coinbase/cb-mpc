@@ -288,7 +288,7 @@ struct test_nizk_two_paillier_equal : public test_nizk_t {
     zk.p1_valid_key = coinbase::zk::zk_flag::verified;
     zk.c0_plaintext_range = coinbase::zk::zk_flag::verified;
 
-    q = bn_t::generate_prime(q_size, false, nullptr, nullptr);
+    q = bn_t::generate_prime(q_size, false);
     p_p1.generate();
     N1 = p_p1.get_N();
     v_p1.create_pub(N1);
@@ -326,7 +326,7 @@ struct test_3rzk_two_paillier_equal : public test_3rzk_t {
     zk.p1_valid_key = coinbase::zk::zk_flag::verified;
     zk.c0_plaintext_range = coinbase::zk::zk_flag::verified;
 
-    q = bn_t::generate_prime(q_size, false, nullptr, nullptr);
+    q = bn_t::generate_prime(q_size, false);
     p_p1.generate();
     N1 = p_p1.get_N();
     v_p1.create_pub(N1);
@@ -365,7 +365,7 @@ struct test_nizk_range_pedersen : public test_nizk_t {
   }
 
   void setup() override {
-    q = bn_t::generate_prime(x_len, false, nullptr, nullptr);
+    q = bn_t::generate_prime(x_len, false);
     x = bn_t::rand(q);
     r = bn_t::rand(p_tag);
     MODULO(p) { c = g.pow(x) * h.pow(r); }
@@ -393,7 +393,7 @@ struct test_i3rzk_range_pedersen : public test_3rzk_t {
   }
 
   void setup() override {
-    q = bn_t::generate_prime(x_len, false, nullptr, nullptr);
+    q = bn_t::generate_prime(x_len, false);
     x = bn_t::rand(q);
     r = bn_t::rand(p_tag);
     MODULO(p) { c = g.pow(x) * h.pow(r); }
@@ -421,7 +421,7 @@ struct test_nizk_paillier_pedersen_equal : public test_nizk_t {
     p = params.p;
     g = params.g;
     h = params.h;
-    q = bn_t::generate_prime(x_len, false, nullptr, nullptr);
+    q = bn_t::generate_prime(x_len, false);
   }
 
   void setup() override {
@@ -456,7 +456,7 @@ struct test_i3rzk_paillier_pedersen_equal : public test_3rzk_t {
     p = params.p;
     g = params.g;
     h = params.h;
-    q = bn_t::generate_prime(x_len, false, nullptr, nullptr);
+    q = bn_t::generate_prime(x_len, false);
   }
 
   void setup() override {
@@ -494,7 +494,7 @@ struct test_nizk_paillier_range_exp_slack : public test_nizk_t {
   void setup() override {
     zk.paillier_valid_key = coinbase::zk::zk_flag::verified;
 
-    q = bn_t::generate_prime(q_size, false, nullptr, nullptr);
+    q = bn_t::generate_prime(q_size, false);
 
     p_p.generate();
     N = p_p.get_N();
@@ -524,7 +524,7 @@ struct test_nizk_pdl : public test_nizk_t {
   void setup() override {
     zk.paillier_valid_key = coinbase::zk::zk_flag::verified;
 
-    // q = bn_t::generate_prime(q_size, false, nullptr, nullptr);
+    // q = bn_t::generate_prime(q_size, false);
     q = curve.order();
 
     p_p.generate();

@@ -12,6 +12,10 @@ using namespace coinbase::crypto;
 using namespace coinbase::crypto::ss;
 using namespace coinbase::mpc::eckey;
 
+// Defined in tests/unit/crypto/test_secret_sharing.cpp
+void generate_test_ac(ecurve_t curve, coinbase::crypto::ss::ac_owned_t& ac);
+std::set<coinbase::crypto::pname_t> generate_test_quorum(const coinbase::crypto::ss::ac_t& ac);
+
 namespace {
 
 static void RunDkgAndAdditiveShareTest(crypto::ss::node_t* root_node, const std::vector<crypto::pname_t>& pnames,
@@ -34,12 +38,15 @@ static void RunDkgAndAdditiveShareTest(crypto::ss::node_t* root_node, const std:
   for (int idx : dkg_quorum_indices) quorum_party_set.add(idx);
 
   std::vector<coinbase::mpc::eckey::key_share_mp_t> keyshares(pnames.size());
-  buf_t sid_dkg = crypto::gen_random(16);
+  std::vector<buf_t> dkg_sids(pnames.size());
   mpc_runner_t all_parties_runner(pnames);
   all_parties_runner.run_mpc([&](mpc::job_mp_t& job) {
-    ASSERT_OK(coinbase::mpc::eckey::key_share_mp_t::dkg_ac(job, curve, sid_dkg, ac, quorum_party_set,
-                                                           keyshares[job.get_party_idx()]));
+    const int i = job.get_party_idx();
+    ASSERT_OK(
+        coinbase::mpc::eckey::key_share_mp_t::dkg_threshold(job, ac, quorum_party_set, keyshares[i], dkg_sids[i]));
   });
+  ASSERT_FALSE(dkg_sids[0].empty());
+  for (size_t i = 1; i < dkg_sids.size(); i++) EXPECT_EQ(dkg_sids[0], dkg_sids[i]);
 
   // Basic key consistency
   for (int i = 0; i < pnames.size(); i++) {
@@ -311,11 +318,94 @@ TEST(ECDKG, ReconstructPub_3of4_LargeLeaves) {
   RunDkgAndAdditiveShareTest(root_node, pnames, dkg_quorum_indices, additive_quorum);
 }
 
+static ss::ac_owned_t make_threshold_test_ac(ecurve_t curve, int threshold,
+                                             const std::vector<crypto::pname_t>& leaf_names) {
+  ss::ac_owned_t ac;
+  ac.curve = curve;
+  auto* root = new node_t(node_e::THRESHOLD, "", threshold);
+  for (const auto& name : leaf_names) root->add_child_node(new node_t(node_e::LEAF, name));
+  ac.root = root;
+  return ac;
+}
+
+TEST(ECDKG, ThresholdDkgRejectsMissingRecipientCaller) {
+  dylog_disable_scope_t dylog_disable_scope;
+  ecurve_t curve = crypto::curve_secp256k1;
+  auto ac = make_threshold_test_ac(curve, 1, {"p0", "p1", "p2"});
+  mpc::job_mp_t job(/*index=*/0, {"p0", "p1"}, /*tptr=*/nullptr);
+  mpc::party_set_t T = mpc::party_set_t::of(0);
+
+  key_share_mp_t key;
+  error_t rv = key_share_mp_t::dkg_threshold(job, ac, T, key);
+  EXPECT_EQ(uint32_t(rv), uint32_t(E_BADARG));
+}
+
+TEST(ECDKG, ThresholdDkgRejectsExtraCaller) {
+  dylog_disable_scope_t dylog_disable_scope;
+  ecurve_t curve = crypto::curve_secp256k1;
+  auto ac = make_threshold_test_ac(curve, 1, {"p0", "p1"});
+  mpc::job_mp_t job(/*index=*/0, {"p0", "p1", "outsider"}, /*tptr=*/nullptr);
+  mpc::party_set_t T = mpc::party_set_t::of(0);
+
+  key_share_mp_t key;
+  error_t rv = key_share_mp_t::dkg_threshold(job, ac, T, key);
+  EXPECT_EQ(uint32_t(rv), uint32_t(E_BADARG));
+}
+
+TEST(ECDKG, ThresholdDkgRejectsDuplicateRecipientCaller) {
+  dylog_disable_scope_t dylog_disable_scope;
+  ecurve_t curve = crypto::curve_secp256k1;
+  auto ac = make_threshold_test_ac(curve, 1, {"p0", "p1"});
+  mpc::job_mp_t job(/*index=*/0, {"p0", "p1", "p1"}, /*tptr=*/nullptr);
+  mpc::party_set_t T = mpc::party_set_t::of(0);
+
+  key_share_mp_t key;
+  error_t rv = key_share_mp_t::dkg_threshold(job, ac, T, key);
+  EXPECT_EQ(uint32_t(rv), uint32_t(E_BADARG));
+}
+
+TEST(ECDKG, ThresholdChangeAcRejectsActivePartyOutsideOldAccessStructure) {
+  dylog_disable_scope_t dylog_disable_scope;
+  ecurve_t curve = crypto::curve_secp256k1;
+  auto old_ac = make_threshold_test_ac(curve, 1, {"p0", "p1"});
+  auto new_ac = make_threshold_test_ac(curve, 1, {"n0", "n1"});
+  mpc::job_mp_t job(/*index=*/0, {"n0", "n1", "outsider"}, /*tptr=*/nullptr);
+  mpc::party_set_t T = mpc::party_set_t::of(2);
+
+  key_share_mp_t old_key, new_key;
+  error_t rv = key_share_mp_t::change_ac_threshold(job, old_ac, new_ac, T, old_key, new_key);
+  EXPECT_EQ(uint32_t(rv), uint32_t(E_BADARG));
+}
+
+TEST(ECDKG, ThresholdChangeAcRejectsInactiveOldCaller) {
+  dylog_disable_scope_t dylog_disable_scope;
+  ecurve_t curve = crypto::curve_secp256k1;
+  auto old_ac = make_threshold_test_ac(curve, 1, {"p0", "p1"});
+  auto new_ac = make_threshold_test_ac(curve, 1, {"n0", "n1"});
+  mpc::job_mp_t job(/*index=*/0, {"p0", "p1", "n0", "n1"}, /*tptr=*/nullptr);
+  mpc::party_set_t T = mpc::party_set_t::of(0);
+
+  key_share_mp_t old_key, new_key;
+  error_t rv = key_share_mp_t::change_ac_threshold(job, old_ac, new_ac, T, old_key, new_key);
+  EXPECT_EQ(uint32_t(rv), uint32_t(E_BADARG));
+}
+
+TEST(ECDKG, ThresholdChangeAcRejectsCurveMismatch) {
+  dylog_disable_scope_t dylog_disable_scope;
+  auto old_ac = make_threshold_test_ac(crypto::curve_secp256k1, 1, {"p0", "p1"});
+  auto new_ac = make_threshold_test_ac(crypto::curve_p256, 1, {"p0", "p1"});
+  mpc::job_mp_t job(/*index=*/0, {"p0", "p1"}, /*tptr=*/nullptr);
+  mpc::party_set_t T = mpc::party_set_t::of(0);
+
+  key_share_mp_t old_key, new_key;
+  error_t rv = key_share_mp_t::change_ac_threshold(job, old_ac, new_ac, T, old_key, new_key);
+  EXPECT_EQ(uint32_t(rv), uint32_t(E_BADARG));
+}
+
 TEST(ECDKG, ThresholdDkgRejectsDupLeaves) {
   dylog_disable_scope_t dylog_disable_scope;
 
   ecurve_t curve = crypto::curve_secp256k1;
-  const auto& G = curve.generator();
 
   // Malformed access structure: THRESHOLD[2](p1, p1, p2)
   // Duplicate leaf names can incorrectly satisfy enough_for_quorum() unless validated.
@@ -332,10 +422,277 @@ TEST(ECDKG, ThresholdDkgRejectsDupLeaves) {
   mpc::party_set_t quorum_party_set;
   quorum_party_set.add(1);  // only p1 in quorum
 
-  buf_t sid = crypto::gen_random(16);
   key_share_mp_t key;
-  error_t rv = key_share_mp_t::dkg_ac(job, curve, sid, ac, quorum_party_set, key);
+  error_t rv = key_share_mp_t::dkg_threshold(job, ac, quorum_party_set, key);
   EXPECT_EQ(uint32_t(rv), uint32_t(E_BADARG));
+}
+
+TEST(ECDKG, ThresholdDkgRandomAC) {
+  using namespace coinbase::testutils;
+  ecurve_t curve = crypto::curve_secp256k1;
+  const mod_t& q = curve.order();
+  const auto& G = curve.generator();
+
+  ss::ac_owned_t ac;
+  for (int iteration = 0; iteration < 5; iteration++) {
+    generate_test_ac(curve, ac);
+    std::set<crypto::pname_t> leaf_names = ac.list_leaf_names();
+    std::vector<crypto::pname_t> pnames(leaf_names.begin(), leaf_names.end());
+
+    int n = int(pnames.size());
+    std::vector<key_share_mp_t> keys(n);
+    std::vector<buf_t> sids(n);
+    const pname_t stale_name = "__stale_output_share__";
+    for (auto& key : keys) key.Qis[stale_name] = G;
+
+    std::set<crypto::pname_t> quorum_names = generate_test_quorum(ac);
+    ASSERT_TRUE(ac.enough_for_quorum(quorum_names));
+
+    mpc_runner_t runner(pnames);
+    runner.run_mpc([&](mpc::job_mp_t& job) {
+      int i = job.get_party_idx();
+      mpc::party_set_t T = job.make_subset(quorum_names);
+      ASSERT_OK(key_share_mp_t::dkg_threshold(job, ac, T, keys[i], sids[i]));
+    });
+    ASSERT_FALSE(sids[0].empty());
+    for (int i = 1; i < n; i++) EXPECT_EQ(sids[0], sids[i]);
+    ecc_point_t Q = keys[0].Q;
+    const auto& Qis = keys[0].Qis;
+    EXPECT_EQ(Qis.count(stale_name), 0);
+    EXPECT_EQ(Qis.size(), leaf_names.size());
+
+    ac_shares_t shares;
+    for (int i = 0; i < n; i++) {
+      const auto& name = pnames[i];
+      key_share_mp_t& key = keys[i];
+      EXPECT_EQ(key.curve, curve);
+      EXPECT_EQ(key.party_name, name);
+      EXPECT_EQ(key.x_share * G, key.Qis[name]);
+
+      EXPECT_EQ(key.Q, Q);
+      EXPECT_EQ(key.Qis, Qis);
+      shares[name] = key.x_share;
+    }
+    ASSERT_OK(ac.verify(Q, Qis));
+
+    bn_t x;
+    ASSERT_OK(ac.reconstruct(q, shares, x));
+    EXPECT_EQ(x * G, Q);
+  }
+}
+
+static void generate_local_key_shares(const ss::ac_t& ac, std::vector<key_share_mp_t>& keys, bn_t& x) {
+  ecurve_t curve = ac.get_curve();
+  const mod_t& q = curve.order();
+  const auto& G = curve.generator();
+
+  x = bn_t::rand(q);
+  ecc_point_t Q = x * G;
+
+  auto leaf_names = ac.list_leaf_names();
+  ac_shares_t shares = ac.share(q, x);
+  ac_pub_shares_t Qis;
+  for (const auto& [name, si] : shares) Qis[name] = si * G;
+  ASSERT_OK(ac.verify(Q, Qis));
+
+  keys.resize(leaf_names.size());
+  int i = 0;
+  for (const auto& name : leaf_names) {
+    key_share_mp_t& key = keys[i++];
+    key.curve = curve;
+    key.party_name = name;
+    key.x_share = shares[name];
+    key.Q = Q;
+    key.Qis = Qis;
+  }
+}
+
+TEST(ECDKG, ThresholdRefreshRejectsAliasedKeyOutput) {
+  dylog_disable_scope_t dylog_disable_scope;
+  ecurve_t curve = crypto::curve_secp256k1;
+  auto ac = make_threshold_test_ac(curve, 1, {"p0", "p1"});
+
+  bn_t x;
+  std::vector<key_share_mp_t> keys;
+  generate_local_key_shares(ac, keys, x);
+
+  mpc::job_mp_t job(/*index=*/0, {"p0", "p1"}, /*tptr=*/nullptr);
+  mpc::party_set_t T = mpc::party_set_t::of(0);
+  EXPECT_EQ(key_share_mp_t::refresh_threshold(job, ac, T, keys[0], keys[0]), E_BADARG);
+}
+
+TEST(ECDKG, ThresholdChangeAcClearsOldOnlyOutput) {
+  using namespace coinbase::testutils;
+  const ecurve_t curve = crypto::curve_secp256k1;
+  const auto old_ac = make_threshold_test_ac(curve, 2, {"p0", "p1"});
+  const auto new_ac = make_threshold_test_ac(curve, 1, {"n0", "n1"});
+
+  bn_t x;
+  std::vector<key_share_mp_t> old_keys;
+  generate_local_key_shares(old_ac, old_keys, x);
+
+  const std::vector<crypto::pname_t> caller_names = {"p0", "p1", "n0", "n1"};
+  std::vector<key_share_mp_t> old_key_inputs(caller_names.size());
+  old_key_inputs[0] = old_keys[0];
+  old_key_inputs[1] = old_keys[1];
+  std::vector<key_share_mp_t> new_keys(caller_names.size());
+  new_keys[0].curve = curve;
+  new_keys[0].party_name = "stale";
+  new_keys[0].x_share = 1;
+  new_keys[0].Q = curve.generator();
+  new_keys[0].Qis["stale"] = curve.generator();
+
+  mpc::party_set_t T = mpc::party_set_t::of(0);
+  T.add(1);
+  mpc_runner_t runner(caller_names);
+  runner.run_mpc([&](mpc::job_mp_t& job) {
+    const int i = job.get_party_idx();
+    ASSERT_OK(key_share_mp_t::change_ac_threshold(job, old_ac, new_ac, T, old_key_inputs[i], new_keys[i]));
+  });
+
+  EXPECT_EQ(new_keys[0].x_share, 0);
+  EXPECT_FALSE(new_keys[0].Q.valid());
+  EXPECT_TRUE(new_keys[0].Qis.empty());
+  EXPECT_FALSE(new_keys[0].curve.valid());
+  EXPECT_TRUE(new_keys[0].party_name.empty());
+}
+
+TEST(ECDKG, ThresholdRefreshRandomAC) {
+  using namespace coinbase::testutils;
+  ecurve_t curve = crypto::curve_secp256k1;
+  const mod_t& q = curve.order();
+  const auto& G = curve.generator();
+
+  ss::ac_owned_t ac;
+  for (int iteration = 0; iteration < 5; iteration++) {
+    generate_test_ac(curve, ac);
+
+    bn_t x;
+    std::vector<key_share_mp_t> old_keys;
+    generate_local_key_shares(ac, old_keys, x);
+    ecc_point_t Q = x * G;
+
+    std::set<crypto::pname_t> leaf_names = ac.list_leaf_names();
+    std::vector<crypto::pname_t> pnames(leaf_names.begin(), leaf_names.end());
+    int n = int(pnames.size());
+
+    std::set<crypto::pname_t> quorum_names = generate_test_quorum(ac);
+    std::vector<key_share_mp_t> new_keys(n);
+    std::vector<buf_t> sids(n);
+
+    mpc_runner_t runner(pnames);
+    runner.run_mpc([&](mpc::job_mp_t& job) {
+      int i = job.get_party_idx();
+      mpc::party_set_t T = job.make_subset(quorum_names);
+      ASSERT_OK(key_share_mp_t::refresh_threshold(job, ac, T, old_keys[i], new_keys[i], sids[i]));
+    });
+    ASSERT_FALSE(sids[0].empty());
+    for (int i = 1; i < n; i++) EXPECT_EQ(sids[0], sids[i]);
+
+    const auto& Qis = new_keys[0].Qis;
+
+    ac_shares_t new_shares;
+    for (int i = 0; i < n; i++) {
+      const auto& name = pnames[i];
+      key_share_mp_t& key = new_keys[i];
+      EXPECT_EQ(key.curve, curve);
+      EXPECT_EQ(key.party_name, name);
+      EXPECT_EQ(key.x_share * G, key.Qis[name]);
+      EXPECT_EQ(key.Q, Q);
+      EXPECT_EQ(key.Qis, Qis);
+      new_shares[name] = key.x_share;
+    }
+    ASSERT_OK(ac.verify(Q, Qis));
+
+    bn_t x_new;
+    ASSERT_OK(ac.reconstruct(q, new_shares, x_new));
+    EXPECT_EQ(x_new, x);
+  }
+}
+
+TEST(ECDKG, ThresholdChangeAcRandomAC) {
+  using namespace coinbase::testutils;
+  ecurve_t curve = crypto::curve_secp256k1;
+  const mod_t& q = curve.order();
+  const auto& G = curve.generator();
+
+  ss::ac_owned_t old_ac, new_ac;
+  for (int iteration = 0; iteration < 5; iteration++) {
+    generate_test_ac(curve, old_ac);
+    const std::set<crypto::pname_t> old_leaf_names = old_ac.list_leaf_names();
+    if (iteration == 0) {
+      const auto& overlap_name = *old_leaf_names.begin();
+      node_t overlapping_new_root(node_e::THRESHOLD, "", 2,
+                                  {new node_t(node_e::LEAF, overlap_name), new node_t(node_e::LEAF, "new-party-0"),
+                                   new node_t(node_e::LEAF, "new-party-1")});
+      new_ac.assign(&overlapping_new_root, curve);
+    } else {
+      generate_test_ac(curve, new_ac);
+    }
+
+    bn_t x;
+    std::vector<key_share_mp_t> old_keys;
+    generate_local_key_shares(old_ac, old_keys, x);
+    ecc_point_t Q = x * G;
+
+    std::set<crypto::pname_t> new_leaf_names = new_ac.list_leaf_names();
+    if (iteration == 0) ASSERT_EQ(new_leaf_names.count(*old_leaf_names.begin()), 1);
+    int n_new = int(new_leaf_names.size());
+
+    std::set<crypto::pname_t> quorum_names = generate_test_quorum(old_ac);
+    std::set<crypto::pname_t> caller_names = new_leaf_names;
+    caller_names.insert(quorum_names.begin(), quorum_names.end());
+    std::vector<crypto::pname_t> pnames(caller_names.begin(), caller_names.end());
+    ASSERT_LE(pnames.size(), 64);
+    std::vector<buf_t> sids(pnames.size());
+
+    std::map<crypto::pname_t, int> old_key_indices;
+    int old_key_index = 0;
+    for (const auto& name : old_leaf_names) old_key_indices[name] = old_key_index++;
+
+    std::map<crypto::pname_t, int> new_key_indices;
+    int new_key_index = 0;
+    for (const auto& name : new_leaf_names) new_key_indices[name] = new_key_index++;
+
+    std::vector<key_share_mp_t> new_keys(n_new);
+    std::vector<key_share_mp_t> placeholder_keys(pnames.size());
+
+    mpc_runner_t runner(pnames);
+    runner.run_mpc([&](mpc::job_mp_t& job) {
+      const int caller_index = job.get_party_idx();
+      auto name = job.get_name();
+      mpc::party_set_t T = job.make_subset(quorum_names);
+      const auto old_it = old_key_indices.find(name);
+      const key_share_mp_t& old_key =
+          old_it == old_key_indices.end() ? placeholder_keys[caller_index] : old_keys[old_it->second];
+      const auto new_it = new_key_indices.find(name);
+      key_share_mp_t& new_key =
+          new_it == new_key_indices.end() ? placeholder_keys[caller_index] : new_keys[new_it->second];
+      ASSERT_OK(key_share_mp_t::change_ac_threshold(job, old_ac, new_ac, T, old_key, new_key, sids[caller_index]));
+    });
+    ASSERT_FALSE(sids[0].empty());
+    for (size_t i = 1; i < sids.size(); i++) EXPECT_EQ(sids[0], sids[i]);
+
+    const auto& Qis = new_keys[0].Qis;
+
+    ac_shares_t new_shares;
+    int i = 0;
+    for (const auto& name : new_leaf_names) {
+      key_share_mp_t& key = new_keys[i];
+      EXPECT_EQ(key.curve, curve);
+      EXPECT_EQ(key.party_name, name);
+      EXPECT_EQ(key.x_share * G, key.Qis[name]);
+      EXPECT_EQ(key.Q, Q);
+      EXPECT_EQ(key.Qis, Qis);
+      new_shares[name] = key.x_share;
+      i++;
+    }
+    ASSERT_OK(new_ac.verify(Q, Qis));
+
+    bn_t x_new;
+    ASSERT_OK(new_ac.reconstruct(q, new_shares, x_new));
+    EXPECT_EQ(x_new, x);
+  }
 }
 
 }  // namespace

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cbmpc/core/access_structure_limits.h>
 #include <cbmpc/internal/crypto/base.h>
 #include <cbmpc/internal/zk/zk_ec.h>
 
@@ -13,6 +14,37 @@ std::pair<std::vector<bn_t>, std::vector<bn_t>> share_threshold(const mod_t& q, 
                                                                 const int n, const std::vector<bn_t>& pids,
                                                                 crypto::drbg_aes_ctr_t* drbg = nullptr);
 
+template <typename T>
+struct ac_compact_map_t {
+  party_map_t<T> nodes;                // root (name "") + every AND-child
+  party_map_t<std::vector<T>> coeffs;  // threshold node -> length t-1; [u-1] is coefficient u
+
+  void clear() {
+    nodes.clear();
+    coeffs.clear();
+  }
+  error_t get_root_value(T& root_value) const {
+    auto it = nodes.find("");
+    if (it == nodes.end()) return coinbase::error(E_NOT_FOUND, "missing compact root value");
+    root_value = it->second;
+    return SUCCESS;
+  }
+  void convert(coinbase::converter_t& c) { c.convert(nodes, coeffs); }
+};
+
+using ac_compact_priv_t = ac_compact_map_t<bn_t>;
+using ac_compact_pub_t = ac_compact_map_t<ecc_point_t>;
+
+// Validate every group element stored in a compact public-share map.
+error_t validate_compact_pub_points(const ecurve_t& curve, const ac_compact_pub_t& compact_pub);
+
+struct compact_domain_t {
+  std::set<pname_t> nodes;           // root + AND children
+  std::map<pname_t, int> coeff_max;  // threshold node -> t-1
+
+  bool match_compact_pub(const ac_compact_pub_t& compact_pub) const;
+};
+
 enum class node_e {
   NONE = 0,
   LEAF = 1,
@@ -24,6 +56,7 @@ enum class node_e {
 class node_t;
 
 typedef party_map_t<bn_t> ac_shares_t;
+typedef party_map_t<bn_t> ac_share_state_t;  // every node, including leaves
 typedef party_map_t<bn_t> ac_internal_shares_t;
 typedef party_map_t<ecc_point_t> ac_pub_shares_t;
 typedef party_map_t<ecc_point_t> ac_internal_pub_shares_t;
@@ -34,7 +67,8 @@ class ac_owned_t;
 struct node_t {
   friend class ac_t;
   friend class ac_owned_t;
-  static constexpr int MAX_AC_TREE_LEVEL = 64;
+  // Public depth counts edges from the root; serialization levels count the root as level 1.
+  static constexpr int MAX_AC_TREE_LEVEL = CBMPC_ACCESS_STRUCTURE_MAX_DEPTH + 1;
 
   node_e type;
   pname_t name;
@@ -62,6 +96,7 @@ struct node_t {
 
   std::vector<std::string> list_leaf_paths() const;
   std::set<pname_t> list_leaf_names() const;
+  int leaves_count() const;
   const node_t* find(const pname_t& path) const;
   void add_child_node(node_t* node);
   void remove_and_delete();
@@ -78,6 +113,7 @@ struct node_t {
  private:
   node_t() {}
   void convert_node(coinbase::converter_t& c, int level);
+  void convert_node(coinbase::converter_t& c, int level) const;
 };
 
 static std::string get_node_path(const std::string& parent_path, const node_t* node) {
@@ -103,8 +139,14 @@ class ac_t {
     return root->validate_tree();
   }
 
-  const node_t* find(const pname_t& name) const { return root->find(name); }
+  const node_t* find(const pname_t& name) const { return root ? root->find(name) : nullptr; }
+  const node_t* find_leaf(const pname_t& name) const {
+    auto node = find(name);
+    if (node && node->type == node_e::LEAF) return node;
+    return nullptr;
+  }
   std::set<pname_t> list_leaf_names() const { return root->list_leaf_names(); }
+  int leaves_count() const { return root->leaves_count(); }
   std::set<const node_t*> list_pub_data_nodes() const;
   int get_pub_data_size(const node_t* node) const {
     if (node->type == node_e::AND)
@@ -133,6 +175,12 @@ class ac_t {
                                ac_internal_pub_shares_t& ac_internal_pub_shares, drbg_aes_ctr_t* drbg = nullptr) const;
   error_t verify_share_against_ancestors_pub_data(const ecc_point_t& Q, const bn_t& si,
                                                   const ac_internal_pub_shares_t& pub_data, const pname_t& leaf) const;
+  /**
+   * @specs:
+   * - basic-primitives-spec | AC-Share-Compact-1P
+   */
+  void share_compact(const bn_t& x, ac_compact_priv_t& compact_priv_shares, ac_compact_pub_t& compact_pub_shares,
+                     ac_share_state_t& state, drbg_aes_ctr_t* drbg = nullptr) const;
 
   /**
    * @specs:
@@ -145,6 +193,23 @@ class ac_t {
    * - basic-primitives-spec | ac-Reconstruct-Exponent-1P
    */
   error_t reconstruct_exponent(const ac_pub_shares_t& shares, ecc_point_t& P) const;
+
+  /**
+   * @specs:
+   * - basic-primitives-spec | ac-Verify-1P
+   */
+  error_t verify(const ecc_point_t& P, const ac_pub_shares_t& shares) const;
+
+  /**
+   * @specs:
+   * - basic-primitives-spec | AC-Get-Public-Leaf-Share-1P
+   */
+  error_t get_public_leaf_share(const pname_t& leaf_name, const ac_compact_pub_t& ac_compact_pub_shares,
+                                ecc_point_t& A) const;
+
+  compact_domain_t get_compact_domain() const;
+
+  void convert(coinbase::converter_t& c);
 
   const node_t* root = nullptr;
   ecurve_t curve;

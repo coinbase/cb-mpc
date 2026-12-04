@@ -1,3 +1,5 @@
+#include <mutex>
+
 #include <cbmpc/core/error.h>
 #include <cbmpc/core/macros.h>
 #include <cbmpc/internal/core/log.h>
@@ -19,7 +21,11 @@ bool test_error_storing_mode = false;
 
 out_log_str_f out_log_fun = nullptr;
 std::string g_test_log_str = "";
-out_log_str_f test_log_fun = [](int mode, const char* str) { g_test_log_str += "; " + std::string(str); };
+static std::mutex g_test_log_mutex;
+out_log_str_f test_log_fun = [](int mode, const char* str) {
+  std::lock_guard<std::mutex> lock(g_test_log_mutex);
+  g_test_log_str += "; " + std::string(str);
+};
 
 #define LogItemError 6
 void out_error(const std::string& s) {

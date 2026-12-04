@@ -98,6 +98,11 @@ error_t key_share_ecdsa_hdmpc_2p_t::derive_keys(job_2p_t& job, const key_share_e
   // The begining of this function is the same as its eddsa counterpart.
   error_t rv = UNINITIALIZED_ERROR;
 
+  // `non_hard_derive` implements only BIP32 non-hardened (public) steps; reject hardened indices up front,
+  // before any messages are exchanged.
+  if (bip32_path_t::has_hardened_index(non_hardened_paths))
+    return coinbase::error(E_BADARG, "hardened index in non_hardened_paths");
+
   if (sid.empty()) {
     if (rv = generate_sid_fixed_mp(job, sid)) return rv;
   }

@@ -21,7 +21,6 @@ void uc_elgamal_com_t::prove(const ecc_point_t& Q, const elg_com_t& UV, const bn
   z2.resize(rho);
 
   bn_t z1_tag, z2_tag;
-  bn_t q_value = bn_t(q);
   buf_t common_hash;
 
   fischlin_prove(
@@ -54,10 +53,8 @@ void uc_elgamal_com_t::prove(const ecc_point_t& Q, const elg_com_t& UV, const bn
 
       // response_next
       [&](int e_tag) {
-        int res = bn_mod_add_fixed_top(z1_tag, z1_tag, x, q_value);
-        cb_assert(res);
-        res = bn_mod_add_fixed_top(z2_tag, z2_tag, r, q_value);
-        cb_assert(res);
+        q.add_in_place(z1_tag, x);
+        q.add_in_place(z2_tag, r);
       });
 }
 
@@ -193,7 +190,6 @@ void uc_elgamal_com_mult_private_scalar_t::prove(const ecc_point_t& Q, const elg
   z2.resize(rho);
 
   bn_t z1_tag, z2_tag;
-  bn_t q_value = bn_t(q);
   buf_t common_hash;
 
   fischlin_prove(
@@ -229,10 +225,8 @@ void uc_elgamal_com_mult_private_scalar_t::prove(const ecc_point_t& Q, const elg
 
       // response_next
       [&](int e_tag) {
-        int res = bn_mod_add_fixed_top(z1_tag, z1_tag, c, q_value);
-        cb_assert(res);
-        res = bn_mod_add_fixed_top(z2_tag, z2_tag, r, q_value);
-        cb_assert(res);
+        q.add_in_place(z1_tag, c);
+        q.add_in_place(z2_tag, r);
       });
 }
 

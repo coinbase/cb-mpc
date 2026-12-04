@@ -67,9 +67,13 @@ struct uc_batch_dl_finite_difference_impl_t {
   template <typename BN>
   struct vector_sum_impl_t {
    public:
-    vector_sum_impl_t(int n, int t) : offset((n + 1) / 2), data(1 << t) {}
-    const BN& operator[](int i) const { return data[i + offset]; }
-    BN& operator[](int i) { return data[i + offset]; }
+    vector_sum_impl_t(int n, int t) : offset((n + 1) / 2) { data.reserve(size_t(1) << t); }
+    const BN& operator[](int i) const { return data[size_t(i + offset)]; }
+    BN& operator[](int i) {
+      size_t idx = size_t(i + offset);
+      if (idx >= data.size()) data.resize(idx + 1);
+      return data[idx];
+    }
 
    private:
     int offset;

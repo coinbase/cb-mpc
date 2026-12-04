@@ -150,9 +150,10 @@ For transport, opaque blob handling, session identifiers, and other operational 
 
 # Initial Clone and Setup
 
-After cloning the repo, you need to update the submodules with the following command.
+After cloning the repo, you need to update the submodules with the following commands (the sync step redirects existing clones to updated submodule URLs).
 
 ```
+git submodule sync --recursive
 git submodule update --init --recursive
 ```
 
@@ -172,7 +173,7 @@ There are three build modes available:
 
 ### OpenSSL
 
-The library depends on a **custom build of OpenSSL 3.6.4** with specific modifications (see [External Dependencies](#external-dependencies)). You must build this custom version before compiling the library.
+The library depends on a **custom build of OpenSSL 4.0.3** with specific modifications (see [External Dependencies](#external-dependencies)). You must build this custom version before compiling the library.
 
 **Quick Start:**
 ```bash
@@ -194,7 +195,7 @@ scripts/openssl/build-static-openssl-macos.sh      # for x86_64
 scripts/openssl/build-static-openssl-macos-m1.sh   # for ARM64
 ```
 
-**Note:** These scripts install OpenSSL to `/usr/local/opt/openssl@3.6.4` and may require `sudo` permission.
+**Note:** These scripts install OpenSSL to `/usr/local/opt/openssl@4.0.3` and may require `sudo` permission.
 
 **Custom Install Location:**
 If you prefer a different installation path, you can set the `CBMPC_OPENSSL_ROOT` variable:
@@ -272,7 +273,7 @@ make install CBMPC_PREFIX_PUBLIC=/path/to/public/prefix
 make install-full CBMPC_PREFIX_FULL=/path/to/full/prefix
 ```
 
-Our benchmark results can be found at <https://coinbase.github.io/cb-mpc>
+Our benchmark results can be found at <https://coinbase.github.io/cb-mpc/>.
 
 Finally, to clean up, run
 
@@ -344,6 +345,12 @@ Please note that all cryptographic code has a specification (except for code lik
     <td><a href="/src/cbmpc/protocol/ecdsa_mp.h">coinbase::mpc::ecdsampc</a></td>
   </tr>
   <tr>
+    <td>cb-DKLs ECDSA-MPC with Offline Party</td>
+    <td><a href="/docs/spec/cb-DKLs-spec.pdf">spec</a></td>
+    <td><a href="/docs/theory/cb-DKLs-theory.pdf">theory</a></td>
+    <td><a href="/include-internal/cbmpc/internal/protocol/ecdsa_mp_cb_dkls.h">coinbase::mpc::ecdsampc</a></td>
+  </tr>
+  <tr>
     <td>MPC Friendly Derivation</td>
     <td><a href="/docs/spec/mpc-friendly-derivation-spec.pdf">spec</a></td>
     <td><a href="/docs/theory/mpc-friendly-derivation-theory.pdf">theory</a></td>
@@ -368,6 +375,12 @@ Please note that all cryptographic code has a specification (except for code lik
     <td><a href="/src/cbmpc/protocol/schnorr_2p.h">coinbase::mpc::schnorr2p</a> and <a href="/src/cbmpc/protocol/schnorr_mp.h">coinbase::mpc::schnorrmp</a></td>
   </tr>
   <tr>
+    <td>Random VOLE</td>
+    <td><a href="/docs/spec/vole-spec.pdf">spec</a></td>
+    <td><a href="/docs/theory/vole-theory.pdf">theory</a></td>
+    <td><a href="/include-internal/cbmpc/internal/protocol/random_vole.h">coinbase::mpc</a></td>
+  </tr>
+  <tr>
     <td>Threshold Encryption (TDH2)</td>
     <td><a href="/docs/spec/tdh2-spec.pdf">spec</a></td>
     <td><a href="/docs/theory/tdh2-theory.pdf">theory</a></td>
@@ -384,7 +397,9 @@ Please note that all cryptographic code has a specification (except for code lik
 >
 > This library is **not** inherently thread-safe. Unless explicitly documented otherwise, all data structures and functions assume **single-threaded** access. If you need to use the library from multiple threads, you **must** protect every shared object with your own synchronization primitives (e.g., `std::mutex`, channel-based message passing, etc.) to avoid data races.
 
-We have outlined our cryptographic design principles and some conventions regarding our documentation in our [design principles document](/docs/general-principles.pdf). Furthermore, our [secure usage document](/docs/secure-usage.pdf) describes important security guidelines that should be followed when using the library. Finally, we have strived to create a library that is constant-time to prevent side-channel attacks. This effort is highly dependent on the architecture of the CPU and the compiler used to build the library and therefore is not guaranteed on all platforms. We have outlined our efforts in the [constant-time document](/docs/constant-time.pdf).
+We have outlined our cryptographic design principles and some conventions regarding our documentation in our [design principles document](/docs/general-principles.pdf). Furthermore, our [secure usage document](/SECURE_USAGE.md) describes important security guidelines that should be followed when using the library.
+
+We strive to make computations on private information constant-time to mitigate **timing side-channel attacks**, subject to the qualifications in our [secure usage guidance](/SECURE_USAGE.md#constant-time). This does not imply protection against other side channels, such as power consumption or electromagnetic emissions. Constant-time behavior depends on the CPU architecture, compiler, and operating system and is not guaranteed on all platforms. We have outlined our efforts in the [constant-time document](/docs/constant-time.pdf).
 
 # External Dependencies
 

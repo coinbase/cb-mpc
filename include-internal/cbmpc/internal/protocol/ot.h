@@ -258,6 +258,49 @@ struct ot_protocol_pvw_ctx_t {
   error_t output_R(int m, std::vector<bn_t>& x);
 };
 
+/**
+ * @specs:
+ * - oblivious-transfer-spec | Sender-Random-OT-2P
+ *
+ * @notes:
+ * - Section 3.4.2
+ */
+struct ot_protocol_random_sender_ctx_t {
+  static const int u = ot_ext_protocol_ctx_t::u;
+  base_ot_protocol_pvw_ctx_t base;
+  ot_ext_protocol_ctx_t ext;
+  buf_t sid;
+  int m;
+  int l;
+
+  struct msg1_t {
+    // 3.4.2.3.(c)
+    std::vector<ecc_point_t> A, B;
+    void convert(coinbase::converter_t& c) { c.convert(A, B); }
+    buf_t hash() const { return crypto::sha256_t::hash(*this); }
+  };
+
+  struct msg2_t {
+    // 3.4.2.4.(f)
+    std::vector<ecc_point_t> U0, U1;
+    std::vector<buf_t> V0, V1;
+    h_matrix_256rows_t U;
+    std::vector<buf128_t> v0, v1;
+    void convert(coinbase::converter_t& c) { c.convert(U0, U1, V0, V1, U, v0, v1); }
+    buf_t hash() const { return crypto::sha256_t::hash(*this); }
+  };
+
+  // 3.4.2.3
+  error_t step1_S2R(int m, int l, mem_t sid, msg1_t& msg1);
+
+  // 3.4.2.4
+  error_t step2_R2S(const msg1_t& msg1, const coinbase::bits_t& r, int l, mem_t sid, std::vector<buf_t>& x,
+                    msg2_t& msg2);
+
+  // 3.4.2.5
+  error_t output_S(const msg2_t& msg2, std::vector<buf_t>& x0, std::vector<buf_t>& x1);
+};
+
 }  // namespace coinbase::mpc
 namespace coinbase::crypto {
 template <>

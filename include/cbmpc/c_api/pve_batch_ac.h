@@ -25,6 +25,7 @@ extern "C" {
 //
 // Notes:
 // - Leaf keys are passed as a mapping (parallel arrays) from leaf name to key blob.
+// - `leaf_count` and `quorum_count` must not exceed `CBMPC_ACCESS_STRUCTURE_MAX_NODES`.
 // - If `base_pke` is NULL, cbmpc uses its built-in default base PKE.
 
 cbmpc_error_t cbmpc_pve_ac_encrypt(const cbmpc_pve_base_pke_t* base_pke, cbmpc_curve_id_t curve,

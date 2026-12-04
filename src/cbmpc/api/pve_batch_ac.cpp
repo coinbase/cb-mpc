@@ -13,8 +13,7 @@ namespace coinbase::api::pve {
 namespace {
 
 constexpr uint32_t pve_ac_ciphertext_version_v1 = 1;
-// Defensive limit for untrusted inputs. This bounds allocations/work when ciphertexts come from the network.
-static constexpr int MAX_BATCH_COUNT = 100000;
+static constexpr int MAX_BATCH_COUNT = coinbase::converter_t::MAX_CONTAINER_ELEMENTS;
 
 using coinbase::api::detail::to_internal_curve;
 
@@ -112,15 +111,14 @@ static void build_internal_leaf_key_ptrs(const leaf_keys_t& in, std::map<std::st
 
 error_t encrypt_ac(const base_pke_i& base_pke, curve_id curve, const access_structure_t& ac, const leaf_keys_t& ac_pks,
                    mem_t label, const std::vector<mem_t>& xs, buf_t& out_ciphertext) {
+  if (xs.empty()) return coinbase::error(E_BADARG, "batch_count must be positive");
+  if (xs.size() > static_cast<size_t>(MAX_BATCH_COUNT)) return coinbase::error(E_RANGE, "batch too large");
   if (const error_t rv = coinbase::api::detail::validate_mem_arg(label, "label")) return rv;
   if (const error_t rv = coinbase::api::detail::validate_mem_vec_arg(xs, "xs")) return rv;
   error_t rv = UNINITIALIZED_ERROR;
 
   const auto icurve = to_internal_curve(curve);
   if (!icurve.valid()) return coinbase::error(E_BADARG, "unsupported curve");
-
-  if (xs.empty()) return coinbase::error(E_BADARG, "batch_count must be positive");
-  if (xs.size() > static_cast<size_t>(MAX_BATCH_COUNT)) return coinbase::error(E_RANGE, "batch too large");
 
   // Defensive check: avoid large attacker-controlled allocations when converting `xs[i]` into bignums.
   const int max_x_size = icurve.order().get_bin_size();
@@ -164,6 +162,8 @@ error_t encrypt_ac(curve_id curve, const access_structure_t& ac, const leaf_keys
 
 error_t verify_ac(const base_pke_i& base_pke, curve_id curve, const access_structure_t& ac, const leaf_keys_t& ac_pks,
                   mem_t ciphertext, const std::vector<mem_t>& Qs_compressed, mem_t label) {
+  if (Qs_compressed.empty()) return coinbase::error(E_BADARG, "batch_count must be positive");
+  if (Qs_compressed.size() > static_cast<size_t>(MAX_BATCH_COUNT)) return coinbase::error(E_RANGE, "batch too large");
   if (const error_t rv = coinbase::api::detail::validate_mem_arg_max_size(
           ciphertext, "ciphertext", coinbase::api::detail::MAX_CIPHERTEXT_BLOB_SIZE))
     return rv;
@@ -173,6 +173,10 @@ error_t verify_ac(const base_pke_i& base_pke, curve_id curve, const access_struc
 
   const auto icurve = to_internal_curve(curve);
   if (!icurve.valid()) return coinbase::error(E_BADARG, "unsupported curve");
+  // Match the C API's compressed-point resource bound before decoding any points.
+  if (const error_t rv = coinbase::api::detail::validate_mem_vec_arg_max_size(Qs_compressed, "Qs_compressed",
+                                                                              icurve.compressed_point_bin_size()))
+    return rv;
 
   coinbase::crypto::ss::ac_owned_t ac_internal;
   std::set<std::string> leaf_names;

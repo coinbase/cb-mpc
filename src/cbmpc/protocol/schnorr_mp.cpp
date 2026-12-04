@@ -27,12 +27,14 @@ error_t refresh(job_mp_t& job, buf_t& sid, key_t& key, key_t& new_key) {
 
 error_t dkg_ac(job_mp_t& job, ecurve_t curve, buf_t& sid, const crypto::ss::ac_t ac,
                const party_set_t& quorum_party_set, key_t& key) {
-  return eckey::key_share_mp_t::dkg_ac(job, curve, sid, ac, quorum_party_set, key);
+  if (curve != ac.get_curve()) return coinbase::error(E_BADARG, "curve mismatch");
+  return eckey::key_share_mp_t::dkg_threshold(job, ac, quorum_party_set, key, sid);
 }
 
 error_t refresh_ac(job_mp_t& job, ecurve_t curve, buf_t& sid, const crypto::ss::ac_t ac,
                    const party_set_t& quorum_party_set, key_t& key, key_t& new_key) {
-  return eckey::key_share_mp_t::refresh_ac(job, curve, sid, ac, quorum_party_set, key, new_key);
+  if (curve != ac.get_curve()) return coinbase::error(E_BADARG, "curve mismatch");
+  return eckey::key_share_mp_t::refresh_threshold(job, ac, quorum_party_set, key, new_key, sid);
 }
 
 static bn_t calc_eddsa_HRAM(const ecc_point_t& R, const ecc_point_t& Q, mem_t in) {
@@ -160,6 +162,10 @@ error_t sign_batch(job_mp_t& job, key_t& key, const std::vector<mem_t>& msgs, pa
     for (int j = 0; j < n; j++) {
       if (ssi._j.size() != msgs.size())
         return coinbase::error(E_CRYPTO, "schnorrmp::sign_batch: inconsistent batch size (ssi)");
+      // Peer-supplied shares must be canonical before they reach mod_t arithmetic (fast paths assume [0, q)).
+      for (size_t l = 0; l < msgs.size(); l++) {
+        if (!ssi._j[l].is_in_range_of(q)) return coinbase::error(E_CRYPTO, "schnorrmp::sign_batch: ssi out of range");
+      }
       for (size_t l = 0; l < msgs.size(); l++) MODULO(q) ss[l] += ssi._j[l];
     }
 

@@ -577,7 +577,7 @@ TEST(UCZKBatchDLHelpers, ConstAccessPreservesSignedOffsets) {
   EXPECT_EQ(const_vector[2], bn_t(29));
 }
 
-TEST(UCZKBatchDLHelpers, Bn256FischlinHashMatchesLengthPrefixedBigNumberEncoding) {
+TEST(UCZKBatchDLHelpers, FischlinHashMatchesLengthPrefixedBigNumberEncoding) {
   coinbase::buf_t common_hash(32);
   for (int i = 0; i < common_hash.size(); i++) common_hash[i] = uint8_t(i);
   constexpr int index = 0x01020304;
@@ -585,9 +585,7 @@ TEST(UCZKBatchDLHelpers, Bn256FischlinHashMatchesLengthPrefixedBigNumberEncoding
 
   auto check_single = [&](const bn_t& value, uint32_t expected) {
     bn_t value_bn = value;
-    bn256_t value_bn256(value);
     EXPECT_EQ(coinbase::zk::hash32bit_for_zk_fischlin(common_hash, index, challenge, value_bn), expected);
-    EXPECT_EQ(coinbase::zk::hash32bit_for_zk_fischlin(common_hash, index, challenge, value_bn256), expected);
   };
 
   check_single(bn_t(0), 0x481dfcfdU);
@@ -597,17 +595,11 @@ TEST(UCZKBatchDLHelpers, Bn256FischlinHashMatchesLengthPrefixedBigNumberEncoding
 
   bn_t one = 1;
   bn_t two = 2;
-  bn256_t one256(one);
-  bn256_t two256(two);
   EXPECT_EQ(coinbase::zk::hash32bit_for_zk_fischlin(common_hash, index, challenge, one, two), 0xf837d0cfU);
-  EXPECT_EQ(coinbase::zk::hash32bit_for_zk_fischlin(common_hash, index, challenge, one256, two256), 0xf837d0cfU);
 
   bn_t one_two = 0x0102;
   bn_t zero = 0;
-  bn256_t one_two256(one_two);
-  bn256_t zero256(zero);
   EXPECT_EQ(coinbase::zk::hash32bit_for_zk_fischlin(common_hash, index, challenge, one_two, zero), 0x60b39751U);
-  EXPECT_EQ(coinbase::zk::hash32bit_for_zk_fischlin(common_hash, index, challenge, one_two256, zero256), 0x60b39751U);
 }
 
 TEST(UCZKBatchDLHelpers, BoundarySizesUseOptimizedAndWideFallbackArithmetic) {
@@ -686,7 +678,7 @@ TEST(SmallPrimes, RejectsValueWithSmallPrimeFactor) {
 
 TEST(SmallPrimes, AcceptsPrimeAfterScanningAllConfiguredPrimes) {
   coinbase::crypto::vartime_scope_t vartime_scope;
-  const bn_t prime = bn_t::generate_prime(20, false, nullptr, nullptr);
+  const bn_t prime = bn_t::generate_prime(20, false);
   EXPECT_EQ(coinbase::zk::check_integer_with_small_primes(prime, std::numeric_limits<int>::max()), SUCCESS);
 }
 

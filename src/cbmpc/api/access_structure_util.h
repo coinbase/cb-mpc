@@ -203,6 +203,18 @@ inline error_t to_internal_access_structure(const access_structure_t& in,
   return SUCCESS;
 }
 
+inline error_t to_internal_access_structure(const access_structure_t& in, coinbase::crypto::ecurve_t curve,
+                                            coinbase::crypto::ss::ac_owned_t& out) {
+  std::set<std::string> leaf_names;
+  error_t rv = collect_leaf_names(in, leaf_names);
+  if (rv) return rv;
+
+  std::vector<std::string_view> leaf_name_views;
+  leaf_name_views.reserve(leaf_names.size());
+  for (const auto& name : leaf_names) leaf_name_views.emplace_back(name);
+  return to_internal_access_structure(in, leaf_name_views, curve, out);
+}
+
 inline error_t to_internal_party_set(const std::vector<std::string_view>& party_names,
                                      const std::vector<std::string_view>& quorum_party_names,
                                      coinbase::mpc::party_set_t& out) {
@@ -222,6 +234,21 @@ inline error_t to_internal_party_set(const std::vector<std::string_view>& party_
     out.add(it->second);
   }
 
+  return SUCCESS;
+}
+
+inline error_t validate_access_structure_quorum(const coinbase::crypto::ss::ac_t& ac,
+                                                const std::vector<std::string_view>& quorum_party_names) {
+  const auto leaf_names = ac.list_leaf_names();
+  std::set<coinbase::crypto::pname_t> names;
+  for (const auto& name : quorum_party_names) {
+    const std::string owned_name(name);
+    if (!leaf_names.count(owned_name))
+      return coinbase::error(E_BADARG, "quorum_party_names must contain only access-structure leaves");
+    names.insert(owned_name);
+  }
+  if (!ac.enough_for_quorum(names))
+    return coinbase::error(E_BADARG, "quorum_party_names do not satisfy the access structure");
   return SUCCESS;
 }
 

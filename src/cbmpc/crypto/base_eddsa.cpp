@@ -34,8 +34,7 @@ static const bn_t& p() {
 
 static const mod_t& order() {
   static const mod_t order_value =
-      mod_t(bn_t::from_string("7237005577332262213973186563042994240857116359379907606001950938285454250989"),
-            /* multiplicative_dense */ true);
+      mod_t(bn_t::from_string("7237005577332262213973186563042994240857116359379907606001950938285454250989"));
   return order_value;
 }
 
@@ -76,7 +75,7 @@ void ecurve_ed_t::get_params(bn_t& p, bn_t& a, bn_t& b) const {
 }
 
 const mod_t& ecurve_ed_t::p() const {
-  static const mod_t p_value(ed25519::p(), /* multiplicative_dense */ true);
+  static const mod_t p_value(ed25519::p());
   return p_value;
 }
 

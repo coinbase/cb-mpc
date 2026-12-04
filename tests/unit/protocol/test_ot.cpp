@@ -297,4 +297,35 @@ TEST(OT, SenderOneInputRandomOT2P) {
   }
 }
 
+TEST(OT, RandomSender) {
+  const int m = 1536;
+  const int l = 128;
+
+  std::vector<buf_t> x0(m);
+  std::vector<buf_t> x1(m);
+
+  for (int i = 0; i < m; i++) {
+    x0[i] = crypto::gen_random(16);
+    x1[i] = crypto::gen_random(16);
+  }
+
+  std::vector<buf_t> x;
+  coinbase::bits_t r = crypto::gen_random_bits(m);
+  buf_t sid = crypto::gen_random(32);
+
+  mpc::ot_protocol_random_sender_ctx_t S, R;
+  mpc::ot_protocol_random_sender_ctx_t::msg1_t msg1;
+  mpc::ot_protocol_random_sender_ctx_t::msg2_t msg2;
+
+  EXPECT_OK(S.step1_S2R(m, l, sid, msg1));
+  EXPECT_OK(R.step2_R2S(msg1, r, l, sid, x, msg2));
+  EXPECT_OK(S.output_S(msg2, x0, x1));
+
+  // test
+  for (int i = 0; i < m; i++) {
+    buf_t xx = r[i] ? x1[i] : x0[i];
+    EXPECT_EQ(xx, x[i]);
+  }
+}
+
 }  // namespace

@@ -22,6 +22,7 @@ error_t job_mp_t::receive_from_parties(party_set_t set, std::vector<buf_t>& v) {
   error_t rv = UNINITIALIZED_ERROR;
 
   set.remove(party_index);
+  if (set.is_empty()) return SUCCESS;
   std::vector<party_idx_t> peer_roles(0);
 
   int n = 0;
@@ -42,6 +43,39 @@ error_t job_mp_t::receive_from_parties(party_set_t set, std::vector<buf_t>& v) {
     n++;
   }
   return SUCCESS;
+}
+
+party_set_t job_mp_t::make_subset(const std::set<crypto::pname_t>& subset_names) const {
+  std::unordered_map<std::string, int> map;
+  for (int i = 0; i < n_parties; i++) {
+    map[names[i]] = i;
+  }
+  party_set_t subset;
+  for (const auto& name : subset_names) {
+    cb_assert(map.count(name));
+    subset.add(map[name]);
+  }
+  return subset;
+}
+
+std::set<crypto::pname_t> job_mp_t::get_subset_names(party_set_t subset) const {
+  std::set<crypto::pname_t> subset_names;
+  for (int j = 0; j < n_parties; j++) {
+    if (subset.has(j)) {
+      subset_names.insert(names[j]);
+    }
+  }
+  return subset_names;
+}
+
+std::vector<crypto::mpc_pid_t> job_mp_t::get_subset_pids(party_set_t subset) const {
+  std::vector<crypto::mpc_pid_t> subset_pids;
+  for (int j = 0; j < n_parties; j++) {
+    if (subset.has(j)) {
+      subset_pids.push_back(pids[j]);
+    }
+  }
+  return subset_pids;
 }
 
 }  // namespace coinbase::mpc

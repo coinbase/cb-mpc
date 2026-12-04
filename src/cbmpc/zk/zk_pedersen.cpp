@@ -24,9 +24,10 @@ pedersen_commitment_params_t::pedersen_commitment_params_t() {
       0x8a, 0xd9, 0x7b, 0x7c, 0xac, 0xa9, 0xdc, 0xb9, 0x3f,
   };
 
-  p = mod_t(bn_t::from_bin(mem_t(PED_P_BIN, sizeof(PED_P_BIN))), /* multiplicative_dense */ true);
+  crypto::vartime_scope_t vartime_scope;
+  p = mod_t(bn_t::from_bin(mem_t(PED_P_BIN, sizeof(PED_P_BIN))));
   cb_assert(bn_t(p).prime());
-  p_tag = mod_t((bn_t(p) - 1) / 2, /* multiplicative_dense */ true);
+  p_tag = mod_t((bn_t(p) - 1) / 2);
   cb_assert(bn_t(p_tag).prime());
   sqrt_g = 2;
   g = 4;
@@ -293,7 +294,7 @@ void paillier_pedersen_equal_t::prove(const crypto::paillier_t& paillier, const 
     bn_t ei;
     {
       crypto::vartime_scope_t vartime_scope;
-      ei = mod_t::mod(e_temp, param::alpha);
+      ei = e_temp % param::alpha;
     }
 
     e_temp >>= param::log_alpha;
@@ -350,7 +351,7 @@ error_t paillier_pedersen_equal_t::verify(const crypto::paillier_t& paillier, co
   const mod_t& NN = paillier.get_NN();
 
   bn_t e_temp = e;
-  bn_t radix = 1 << param::log_alpha;
+  int radix = 1 << param::log_alpha;
 
   if (rv = coinbase::crypto::check_open_range(0, c, NN))
     return coinbase::error(rv, "paillier_pedersen_equal_t::verify: invalid ciphertext c");
@@ -372,7 +373,7 @@ error_t paillier_pedersen_equal_t::verify(const crypto::paillier_t& paillier, co
   crypto::paillier_t::elem_t c_tilde[param::t];
   e_temp = e;
   for (int i = 0; i < param::t; i++) {
-    bn_t ei = mod_t::mod(e_temp, radix);
+    int ei = e_temp % radix;
     e_temp >>= param::log_alpha;
     crypto::paillier_t::elem_t c_tag(paillier, c_inv.pow_mod(ei, NN));
     c_tilde[i] = c_tag + paillier.enc(di[i], D[i]);
@@ -435,12 +436,11 @@ void paillier_pedersen_equal_interactive_t::prover_msg2(const crypto::paillier_t
   const mod_t& N = paillier.get_N();
 
   bn_t e_temp = e;
-
   for (int i = 0; i < param::t; i++) {
     bn_t ei;
     {
       crypto::vartime_scope_t vartime_scope;
-      ei = mod_t::mod(e_temp, param::alpha);
+      ei = e_temp % param::alpha;
       e_temp >>= (param::log_alpha);
     }
 
@@ -501,9 +501,9 @@ error_t paillier_pedersen_equal_interactive_t::verify(const crypto::paillier_t& 
   if (!mod_t::coprime(CD, N)) return coinbase::error(E_CRYPTO);
 
   bn_t e_temp = e;
-  bn_t radix = 1 << param::log_alpha;
+  int radix = 1 << param::log_alpha;
   for (int i = 0; i < param::t; i++) {
-    bn_t ei = mod_t::mod(e_temp, radix);
+    int ei = e_temp % radix;
     e_temp >>= param::log_alpha;
 
     bn_t C;

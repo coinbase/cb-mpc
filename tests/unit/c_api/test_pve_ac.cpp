@@ -7,9 +7,51 @@
 #include <cbmpc/c_api/access_structure.h>
 #include <cbmpc/c_api/pve_base_pke.h>
 #include <cbmpc/c_api/pve_batch_ac.h>
+#include <cbmpc/c_api/pve_batch_single_recipient.h>
+#include <cbmpc/c_api/util.h>
 #include <cbmpc/core/error.h>
 #include <cbmpc/core/macros.h>
 #include <cbmpc/internal/crypto/base_ecc.h>
+
+TEST(CApiPveLimits, BatchLimitsRejectBeforeReadingInputArrays) {
+  // No sizes/data arrays: count must be rejected before accessing either.
+  cmems_t input{4097, nullptr, nullptr};
+  cmem_t ct{};
+  EXPECT_EQ(cbmpc_pve_ac_encrypt(nullptr, CBMPC_CURVE_SECP256K1, nullptr, nullptr, nullptr, 0, {}, input, &ct),
+            E_RANGE);
+  EXPECT_EQ(ct.data, nullptr);
+  EXPECT_EQ(ct.size, 0);
+  EXPECT_EQ(cbmpc_pve_ac_verify(nullptr, CBMPC_CURVE_SECP256K1, nullptr, nullptr, nullptr, 0, {}, input, {}), E_RANGE);
+  EXPECT_EQ(cbmpc_pve_batch_encrypt(nullptr, CBMPC_CURVE_SECP256K1, {}, {}, input, &ct), E_RANGE);
+  EXPECT_EQ(cbmpc_pve_batch_verify(nullptr, CBMPC_CURVE_SECP256K1, {}, {}, input, {}), E_RANGE);
+}
+
+TEST(CApiPveLimits, BatchElementLimitsRejectBeforeReadingPayload) {
+  // The size is known, but no payload is supplied: reject the size first.
+  int size = 33;
+  cmems_t input{1, nullptr, &size};
+  cmem_t ct{};
+  EXPECT_EQ(cbmpc_pve_ac_encrypt(nullptr, CBMPC_CURVE_SECP256K1, nullptr, nullptr, nullptr, 0, {}, input, &ct),
+            E_RANGE);
+  EXPECT_EQ(cbmpc_pve_batch_encrypt(nullptr, CBMPC_CURVE_SECP256K1, {}, {}, input, &ct), E_RANGE);
+  size = 34;
+  EXPECT_EQ(cbmpc_pve_ac_verify(nullptr, CBMPC_CURVE_SECP256K1, nullptr, nullptr, nullptr, 0, {}, input, {}), E_RANGE);
+  EXPECT_EQ(cbmpc_pve_batch_verify(nullptr, CBMPC_CURVE_SECP256K1, {}, {}, input, {}), E_RANGE);
+}
+
+TEST(CApiPveLimits, PointBoundsFollowSelectedCurve) {
+  for (const auto curve : {CBMPC_CURVE_P256, CBMPC_CURVE_SECP256K1, CBMPC_CURVE_ED25519}) {
+    SCOPED_TRACE(static_cast<int>(curve));
+    int size = curve == CBMPC_CURVE_ED25519 ? 33 : 34;
+    const cmems_t input{1, nullptr, &size};
+    EXPECT_EQ(cbmpc_pve_batch_verify(nullptr, curve, {}, {}, input, {}), E_RANGE);
+    EXPECT_EQ(cbmpc_pve_ac_verify(nullptr, curve, nullptr, nullptr, nullptr, 0, {}, input, {}), E_RANGE);
+    size = 33;  // Scalar sizes are 32 bytes for every currently exposed curve.
+    cmem_t ct{};
+    EXPECT_EQ(cbmpc_pve_batch_encrypt(nullptr, curve, {}, {}, input, &ct), E_RANGE);
+    EXPECT_EQ(cbmpc_pve_ac_encrypt(nullptr, curve, nullptr, nullptr, nullptr, 0, {}, input, &ct), E_RANGE);
+  }
+}
 
 namespace {
 
@@ -94,6 +136,21 @@ static cbmpc_error_t toy_decrypt(void* /*ctx*/, cmem_t /*dk*/, cmem_t /*label*/,
 }
 
 }  // namespace
+
+TEST(CApiPveLimits, BoundedViewsValidateAllSizesBeforeAllocating) {
+  constexpr int count = coinbase::converter_t::MAX_CONTAINER_ELEMENTS;
+  std::vector<int> sizes(count, 32);
+  std::vector<uint8_t> bytes(count * 32);
+  std::vector<mem_t> views;
+  cmems_t input{count, bytes.data(), sizes.data()};
+  sizes.back() = 33;
+  EXPECT_EQ(coinbase::capi::detail::view_cmems(input, views, count, 32), E_RANGE);
+  EXPECT_EQ(views.capacity(), 0u);
+  sizes.back() = 32;
+  EXPECT_EQ(coinbase::capi::detail::view_cmems(input, views, count, 32), SUCCESS);
+  EXPECT_EQ(views.size(), static_cast<size_t>(count));
+  EXPECT_EQ(views.back().data, bytes.data() + (count - 1) * 32);
+}
 
 TEST(CApiPveAc, EncVer_PDec_Agg_DefPke_Rsa) {
   const cbmpc_curve_id_t curve = CBMPC_CURVE_SECP256K1;
@@ -471,6 +528,23 @@ class CApiPveAcNeg : public ::testing::Test {
   std::array<int, 1> xs_sizes_{};
   cmems_t xs_{};
 };
+
+TEST_F(CApiPveAcNeg, MappingCountsAreBoundedBeforeReadingArrays) {
+  const cmems_t points{0, nullptr, nullptr};
+  for (const int count :
+       std::array<int, 3>{CBMPC_ACCESS_STRUCTURE_MAX_NODES + 1, INT_MAX, CBMPC_ACCESS_STRUCTURE_MAX_NODES}) {
+    SCOPED_TRACE(count);
+    // At the limit, the null arrays are rejected normally; above it, the count wins.
+    const auto expected = count > CBMPC_ACCESS_STRUCTURE_MAX_NODES ? E_RANGE : E_BADARG;
+    cmem_t ct{};
+    cmems_t out{};
+    EXPECT_EQ(cbmpc_pve_ac_encrypt(&base_pke_, curve_, &ac_, nullptr, nullptr, count, label_, xs_, &ct), expected);
+    EXPECT_EQ(cbmpc_pve_ac_verify(&base_pke_, curve_, &ac_, nullptr, nullptr, count, {}, points, label_), expected);
+    EXPECT_EQ(cbmpc_pve_ac_combine(&base_pke_, curve_, &ac_, nullptr, nullptr, count, {}, 0, label_, &out), expected);
+    EXPECT_EQ(ct.data, nullptr);
+    EXPECT_EQ(out.data, nullptr);
+  }
+}
 
 TEST_F(CApiPveAcNeg, EncryptNullOutCiphertext) {
   EXPECT_EQ(cbmpc_pve_ac_encrypt(&base_pke_, curve_, &ac_, leaf_names_.data(), eks_.data(), 3, label_, xs_, nullptr),

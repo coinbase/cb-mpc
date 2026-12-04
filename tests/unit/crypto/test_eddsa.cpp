@@ -1,8 +1,10 @@
 #include <gtest/gtest.h>
+#include <memory>
 
 #include <cbmpc/internal/core/log.h>
 #include <cbmpc/internal/core/strext.h>
 #include <cbmpc/internal/crypto/base.h>
+#include <cbmpc/internal/crypto/ec25519_core.h>
 #include <cbmpc/internal/crypto/ro.h>
 
 #include "utils/test_macros.h"
@@ -403,6 +405,27 @@ TEST(CryptoEdDSA, subgroup_check) {
     got++;
   }
   EXPECT_EQ(got, want);
+}
+
+TEST(CryptoEdDSA, CoreStorageSubAndCopyMatchHighLevelPointArithmetic) {
+  using point_ptr_t = std::unique_ptr<crypto::ecp_storage_t, void (*)(crypto::ecp_storage_t*)>;
+
+  point_ptr_t a(crypto::ec25519_core::new_point(), crypto::ec25519_core::free_point);
+  point_ptr_t b(crypto::ec25519_core::new_point(), crypto::ec25519_core::free_point);
+  point_ptr_t r(crypto::ec25519_core::new_point(), crypto::ec25519_core::free_point);
+  point_ptr_t copied(crypto::ec25519_core::new_point(), crypto::ec25519_core::free_point);
+
+  crypto::ec25519_core::mul_to_generator(a.get(), bn_t(11));
+  crypto::ec25519_core::mul_to_generator(b.get(), bn_t(4));
+  crypto::ec25519_core::sub(r.get(), a.get(), b.get());
+  crypto::ec25519_core::copy(copied.get(), r.get());
+
+  EXPECT_TRUE(crypto::ec25519_core::equ(copied.get(), r.get()));
+
+  const ecc_point_t expected = bn_t(7) * crypto::curve_ed25519.generator();
+  buf_t actual(32);
+  EXPECT_EQ(crypto::ec25519_core::to_bin(copied.get(), actual.data()), 32);
+  EXPECT_EQ(actual, expected.to_compressed_bin());
 }
 
 TEST(CryptoEdDSA, SetEdBinValidatesKeyLength) {

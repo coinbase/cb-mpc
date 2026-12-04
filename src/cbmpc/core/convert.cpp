@@ -116,7 +116,13 @@ converter_t::converter_t(bool _write) : write(_write), rv_error(0), pointer(null
 converter_t::converter_t(byte_ptr out) : write(true), rv_error(0), pointer(out), offset(0), size(0) {}
 
 converter_t::converter_t(mem_t src)
-    : write(false), rv_error(0), pointer(const_cast<byte_ptr>(src.data)), offset(0), size(src.size) {}
+    : write(false), rv_error(0), pointer(const_cast<byte_ptr>(src.data)), offset(0), size(src.size) {
+  if (src.size < 0 || (src.size > 0 && !src.data) || static_cast<uint32_t>(src.size) > MAX_CONVERT_LEN) {
+    pointer = nullptr;
+    size = 0;
+    set_error();
+  }
+}
 
 void converter_t::set_error() {
   if (rv_error) return;

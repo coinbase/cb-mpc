@@ -5,14 +5,12 @@ namespace coinbase::crypto {
 
 booth_wnaf_t::booth_wnaf_t(int _win, const bn_t& x, int _bits, bool _back)
     : win(_win), bits(_bits), back(_back), index(0) {
-  cb_assert(sizeof(BN_ULONG) * 8 == 64);
-
   bzero(data, 33);
-  const BIGNUM& bn = *(const BIGNUM*)x;
-  cb_assert(bn.neg == 0);
-  cb_assert(bn.top <= 4);
+  cb_assert(x.sign() >= 0);
+  const int t = x.significant_limbs();
+  cb_assert(t <= 4);
 
-  if (bn.top > 0) memmove(data, bn.d, bn.top * sizeof(BN_ULONG));
+  if (t > 0) memmove(data, x.limbs(), t * sizeof(uint64_t));
 
   if (back) index = (((bits - 1) + (win - 1)) / win) * win;
 }

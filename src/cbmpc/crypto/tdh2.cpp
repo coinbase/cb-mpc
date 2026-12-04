@@ -86,7 +86,7 @@ error_t private_share_t::decrypt(const ciphertext_t& ciphertext, mem_t label,
   ecc_point_t Yi = si * R1;
   ecc_point_t Zi = si * G;
 
-  ei = ro::hash_number(Xi, Yi, Zi).mod(q);
+  ei = ro::hash_number(mem_t("TDH2-share"), x * G, R1, Xi, Yi, Zi).mod(q);
   MODULO(q) fi = si + x * ei;
   return SUCCESS;
 }
@@ -118,7 +118,7 @@ error_t partial_decryption_t::check_partial_decryption_helper(const ecc_point_t&
   ecc_point_t Yi = fi * R1 - ei * Xi;
   ecc_point_t Zi = fi * G - ei * Qi;
 
-  bn_t ei_test = ro::hash_number(Xi, Yi, Zi).mod(q);
+  bn_t ei_test = ro::hash_number(mem_t("TDH2-share"), Qi, R1, Xi, Yi, Zi).mod(q);
   if (ei != ei_test) return coinbase::error(E_CRYPTO);
 
   return SUCCESS;
@@ -179,6 +179,10 @@ error_t combine(const ss::ac_t& ac, const public_key_t& pub_key, ss::ac_pub_shar
   if (reconstructed_Q != pub_key.Q) return coinbase::error(E_CRYPTO, "combine: public shares mismatch");
 
   ss::ac_pub_shares_t Vs;
+  // Fail closed on the first invalid partial decryption instead of filtering it out and decrypting with the
+  // remaining valid ones. This is intentional: an invalid partial means a party misbehaved or its state is
+  // corrupted, which warrants pausing recovery to investigate. A bad partial cannot cause a wrong plaintext
+  // to be accepted. Whether to exclude the party and retry with another quorum is left to the application.
   for (const auto& [name, partial_decryption] : partial_decryptions) {
     if (rv = partial_decryption.check_partial_decryption_helper(selected_pub_shares.at(name), ciphertext,
                                                                 pub_key.Q.get_curve()))

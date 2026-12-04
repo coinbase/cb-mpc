@@ -28,6 +28,8 @@ struct uc_elgamal_com_t {
   error_t verify(const ecc_point_t& Q, const elg_com_t& UV, mem_t session_id, uint64_t aux) const;
 };
 
+// Wraps dh_t and shares its Fiat-Shamir hash, so aux alone does not separate the two. Known and safe in
+// ecdsa_mp_hlnr.cpp; see the note there.
 struct elgamal_com_pub_share_equ_t {
   dh_t zk_dh;
 

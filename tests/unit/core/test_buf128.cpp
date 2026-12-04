@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <cstring>
 #include <gtest/gtest.h>
+#include <sstream>
 
 #include <cbmpc/core/buf.h>
 #include <cbmpc/internal/core/convert.h>
@@ -56,6 +57,23 @@ TEST(Buf128, LoadSaveMemAssignmentAndRawConvert) {
   converter_t bad_reader(mem_t(encoded.data(), 15));
   u128_convert(bad_reader, decoded);
   EXPECT_NE(bad_reader.get_rv(), SUCCESS);
+}
+
+TEST(Buf128, ByteAccessPointerConversionAndStreamFormat) {
+  buf128_t value = ZERO128;
+
+  byte_ptr raw = value;
+  raw[0] = 0xaa;
+  value[15] = 0x55;
+
+  const buf128_t& const_value = value;
+  EXPECT_EQ(const_value[0], 0xaa);
+  EXPECT_EQ(const_value[15], 0x55);
+
+  std::ostringstream out;
+  out << value;
+  EXPECT_NE(out.str().find("buf128_t("), std::string::npos);
+  EXPECT_NE(out.str().find("lo: 0x"), std::string::npos);
 }
 
 TEST(Buf128, Equality) {

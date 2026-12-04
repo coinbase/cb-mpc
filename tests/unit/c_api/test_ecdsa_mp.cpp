@@ -306,6 +306,75 @@ TEST(CApiEcdsaMp, DkgSignRefreshSign4p) {
   for (auto m : key_blobs) cbmpc_cmem_free(m);
 }
 
+TEST(CApiEcdsaMp, SignAdditiveUsingEachProtocol) {
+  constexpr int n = 3;
+  std::vector<std::shared_ptr<mpc_net_context_t>> peers;
+  peers.reserve(n);
+  for (int i = 0; i < n; i++) peers.push_back(std::make_shared<mpc_net_context_t>(i));
+  for (const auto& p : peers) p->init_with_peers(peers);
+
+  std::atomic<int> free_calls[n];
+  transport_ctx_t ctx[n];
+  cbmpc_transport_t transports[n];
+  for (int i = 0; i < n; i++) {
+    free_calls[i].store(0);
+    ctx[i] = transport_ctx_t{peers[static_cast<size_t>(i)], &free_calls[i]};
+    transports[i] =
+        cbmpc_transport_t{&ctx[i], transport_send, transport_receive, transport_receive_all, transport_free};
+  }
+
+  const char* party_names[n] = {"p0", "p1", "p2"};
+
+  std::vector<cmem_t> key_blobs(n, cmem_t{nullptr, 0});
+  std::vector<cmem_t> sids(n, cmem_t{nullptr, 0});
+  std::vector<cbmpc_error_t> rvs;
+  run_mp(
+      peers,
+      [&](int i) {
+        const cbmpc_mp_job_t job = {i, party_names, n, &transports[i]};
+        return cbmpc_ecdsa_mp_dkg_additive(&job, CBMPC_CURVE_SECP256K1, &key_blobs[static_cast<size_t>(i)],
+                                           &sids[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, CBMPC_SUCCESS);
+
+  cmem_t pub{nullptr, 0};
+  ASSERT_EQ(cbmpc_ecdsa_mp_get_public_key_compressed(key_blobs[0], &pub), CBMPC_SUCCESS);
+  coinbase::crypto::ecc_point_t Q;
+  ASSERT_EQ(Q.from_bin(coinbase::crypto::curve_secp256k1, buf_t(pub.data, pub.size)), SUCCESS);
+  const coinbase::crypto::ecc_pub_key_t verify_key(Q);
+
+  uint8_t msg_hash_bytes[32];
+  for (int i = 0; i < 32; i++) msg_hash_bytes[i] = static_cast<uint8_t>(0xA0 + i);
+  const cmem_t msg_hash = {msg_hash_bytes, 32};
+
+  // The same key blobs must sign under either explicitly selected protocol.
+  for (uint32_t protocol : {static_cast<uint32_t>(CBMPC_ECDSA_MP_SIGNING_PROTOCOL_CB_DKLS),
+                            static_cast<uint32_t>(CBMPC_ECDSA_MP_SIGNING_PROTOCOL_HLNR)}) {
+    SCOPED_TRACE(protocol);
+    std::vector<cmem_t> sigs(n, cmem_t{nullptr, 0});
+    run_mp(
+        peers,
+        [&](int i) {
+          const cbmpc_mp_job_t job = {i, party_names, n, &transports[i]};
+          return cbmpc_ecdsa_mp_sign_additive_using_protocol(&job, key_blobs[static_cast<size_t>(i)], msg_hash,
+                                                             /*sig_receiver=*/1, protocol,
+                                                             &sigs[static_cast<size_t>(i)]);
+        },
+        rvs);
+    for (auto rv : rvs) ASSERT_EQ(rv, CBMPC_SUCCESS);
+    ASSERT_GT(sigs[1].size, 0);
+    EXPECT_EQ(sigs[0].data, nullptr);
+    EXPECT_EQ(sigs[2].data, nullptr);
+    EXPECT_EQ(verify_key.verify(buf_t(msg_hash_bytes, 32), buf_t(sigs[1].data, sigs[1].size)), SUCCESS);
+    for (auto m : sigs) cbmpc_cmem_free(m);
+  }
+
+  cbmpc_cmem_free(pub);
+  for (auto m : sids) cbmpc_cmem_free(m);
+  for (auto m : key_blobs) cbmpc_cmem_free(m);
+}
+
 TEST(CApiEcdsaMp, ValidatesArgs) {
   cmem_t key{reinterpret_cast<uint8_t*>(0x1), 123};
   cmem_t sid{reinterpret_cast<uint8_t*>(0x1), 123};
@@ -899,6 +968,23 @@ TEST(CApiEcdsaMp, NegSignInvalidSigReceiver) {
   {
     cmem_t sig{nullptr, 0};
     EXPECT_NE(cbmpc_ecdsa_mp_sign_additive(&job, cmem_t{dummy, 1}, cmem_t{hash, 32}, 100, &sig), CBMPC_SUCCESS);
+  }
+}
+
+TEST(CApiEcdsaMp, NegSignUnknownProtocol) {
+  const char* names[] = {"p0", "p1", "p2"};
+  const cbmpc_mp_job_t job = {0, names, 3, &noop_capi_transport};
+  uint8_t hash[32] = {};
+  uint8_t dummy[] = {0x01};
+  for (uint32_t protocol : {0u, 3u, 99u}) {
+    SCOPED_TRACE(protocol);
+    // A caller-owned buffer: on rejection the output must be reset, not freed.
+    uint8_t sentinel = 0;
+    cmem_t sig{&sentinel, 1};
+    EXPECT_EQ(cbmpc_ecdsa_mp_sign_additive_using_protocol(&job, cmem_t{dummy, 1}, cmem_t{hash, 32}, 0, protocol, &sig),
+              E_BADARG);
+    EXPECT_EQ(sig.data, nullptr);
+    EXPECT_EQ(sig.size, 0);
   }
 }
 

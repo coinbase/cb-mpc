@@ -10,6 +10,8 @@
 #include <vector>
 
 #include <cbmpc/core/error.h>
+#include <cbmpc/internal/protocol/ecdsa_mp.h>
+#include <cbmpc/internal/protocol/ecdsa_mp_cb_dkls.h>
 
 #include "mpc_job_session.h"
 
@@ -218,14 +220,103 @@ void demo_parallel_2pc_messaging() {
   require(finished == parallel_count * 2, "2pc parallel: not all threads finished");
 }
 
+void demo_parallel_cb_dkls_signing() {
+  constexpr int party_count = 2;
+  constexpr int signature_count = 4;
+  constexpr party_idx_t signature_receiver = 0;
+
+  const std::vector<crypto::pname_t> party_names = {"p0", "p1"};
+  auto net = std::make_shared<in_memory_network_t>(party_count);
+
+  std::vector<std::shared_ptr<in_memory_transport_t>> transports;
+  transports.reserve(party_count);
+  for (int party = 0; party < party_count; party++) {
+    transports.push_back(std::make_shared<in_memory_transport_t>(party, net));
+  }
+
+  std::vector<ecdsampc::key_t> keys(party_count);
+  std::vector<buf_t> dkg_sids(party_count);
+  std::vector<error_t> party_results(party_count, UNINITIALIZED_ERROR);
+  std::vector<std::thread> threads;
+
+  for (int party = 0; party < party_count; party++) {
+    threads.emplace_back([&, party] {
+      job_mp_t job(party, party_names, transports[party]);
+      party_results[party] = ecdsampc::dkg(job, crypto::curve_secp256k1, keys[party], dkg_sids[party]);
+    });
+  }
+  for (auto& thread : threads) thread.join();
+  for (int party = 0; party < party_count; party++) {
+    require_rv(party_results[party], SUCCESS, "cb-DKLs parallel demo: DKG failed");
+  }
+
+  // Generate one random-OT batch, producing one single-use entry per future
+  // signing execution.
+  std::vector<std::vector<ecdsampc::batch_precomp_ot_info_t>> precomputed(party_count);
+  std::vector<buf_t> precomp_sids(party_count);
+  threads.clear();
+  for (int party = 0; party < party_count; party++) {
+    threads.emplace_back([&, party] {
+      job_mp_t job(party, party_names, transports[party]);
+      party_results[party] =
+          ecdsampc::batch_precomp_ot_info_t::generate(job, precomp_sids[party], signature_count, precomputed[party]);
+    });
+  }
+  for (auto& thread : threads) thread.join();
+  for (int party = 0; party < party_count; party++) {
+    require_rv(party_results[party], SUCCESS, "cb-DKLs parallel demo: OT precomputation failed");
+  }
+
+  // Multiplex the independent online signing sessions over each party's
+  // underlying transport. Every session receives a distinct precomputed entry.
+  std::vector<std::shared_ptr<parallel_data_transport_t>> parallel_transports;
+  parallel_transports.reserve(party_count);
+  for (int party = 0; party < party_count; party++) {
+    parallel_transports.push_back(std::make_shared<parallel_data_transport_t>(transports[party], signature_count));
+  }
+
+  std::vector<buf_t> messages(signature_count);
+  for (auto& message : messages) message = crypto::gen_random(32);
+
+  std::vector<std::vector<error_t>> signing_results(party_count,
+                                                    std::vector<error_t>(signature_count, UNINITIALIZED_ERROR));
+  std::vector<buf_t> signatures(signature_count);
+  threads.clear();
+  for (int party = 0; party < party_count; party++) {
+    for (int index = 0; index < signature_count; index++) {
+      threads.emplace_back([&, party, index] {
+        job_parallel_mp_t job(party, party_names, parallel_transports[party], parallel_id_t(index));
+        buf_t signing_sid;
+        buf_t signature;
+        signing_results[party][index] =
+            ecdsampc::sign_cb_dkls_precomputed(job, keys[party], signing_sid, messages[index],
+                                               std::move(precomputed[party][index]), signature_receiver, signature);
+        if (party == signature_receiver) signatures[index] = std::move(signature);
+      });
+    }
+  }
+  for (auto& thread : threads) thread.join();
+
+  crypto::ecc_pub_key_t verification_key(keys[signature_receiver].Q);
+  for (int party = 0; party < party_count; party++) {
+    for (int index = 0; index < signature_count; index++) {
+      require_rv(signing_results[party][index], SUCCESS, "cb-DKLs parallel demo: signing failed");
+    }
+  }
+  for (int index = 0; index < signature_count; index++) {
+    require_rv(verification_key.verify(messages[index], signatures[index]), SUCCESS,
+               "cb-DKLs parallel demo: signature verification failed");
+  }
+}
+
 }  // namespace
 
 int main() {
   demo_parallel_transport_oob_receive();
   demo_parallel_transport_oob_receive_all();
   demo_parallel_2pc_messaging();
+  demo_parallel_cb_dkls_signing();
 
   std::cout << "parallel_transport demo: OK" << std::endl;
   return 0;
 }
-

@@ -15,6 +15,7 @@
 #include <cbmpc/core/error.h>
 #include <cbmpc/core/job.h>
 
+#include "../api/mem_util.h"
 #include "transport_adapter.h"
 
 namespace coinbase::capi::detail {
@@ -26,6 +27,10 @@ inline cbmpc_error_t validate_cmem(cmem_t m) {
 }
 
 inline coinbase::mem_t view_cmem(cmem_t m) { return coinbase::mem_t(m.data, m.size); }
+
+inline bool memory_ranges_overlap(cmem_t a, cmem_t b) noexcept {
+  return coinbase::api::detail::memory_ranges_overlap(view_cmem(a), view_cmem(b));
+}
 
 inline cbmpc_error_t validate_2pc_job(const cbmpc_2pc_job_t* job) {
   if (!job) return E_BADARG;
@@ -174,9 +179,13 @@ inline cbmpc_error_t alloc_cmems_from_bufs(const std::vector<coinbase::buf_t>& b
   return CBMPC_SUCCESS;
 }
 
-inline cbmpc_error_t view_cmems(cmems_t in, std::vector<coinbase::mem_t>& out) {
+// Optional protocol limits are checked before traversing sizes or allocating views.
+inline cbmpc_error_t view_cmems(cmems_t in, std::vector<coinbase::mem_t>& out, int max_count = INT_MAX,
+                                int max_element_size = INT_MAX) {
   out.clear();
   if (in.count < 0) return E_BADARG;
+  if (max_count < 0 || max_element_size < 0) return E_BADARG;
+  if (in.count > max_count) return E_RANGE;
   if (in.count == 0) return CBMPC_SUCCESS;
   if (!in.sizes) return E_BADARG;
 
@@ -184,6 +193,7 @@ inline cbmpc_error_t view_cmems(cmems_t in, std::vector<coinbase::mem_t>& out) {
   for (int i = 0; i < in.count; i++) {
     const int sz = in.sizes[i];
     if (sz < 0) return E_BADARG;
+    if (sz > max_element_size) return E_RANGE;
     if (sz > INT_MAX - total) return E_RANGE;
     total += sz;
   }

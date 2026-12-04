@@ -9,6 +9,73 @@
 #include "utils/data/ac.h"
 #include "utils/test_macros.h"
 
+static coinbase::crypto::ss::node_t* generate_test_ac_node(int level) {
+  auto gen_random_int = [](int x_min, int x_max) -> int {
+    cb_assert(x_min >= 0);
+    cb_assert(x_min <= x_max);
+    if (x_min == x_max) return x_min;
+    return x_min + coinbase::crypto::gen_random_int<unsigned>() % (x_max - x_min + 1);
+  };
+
+  coinbase::crypto::pname_t name;
+  int n = 0, t = 0;
+  if (level > 0) {
+    name = strext::to_hex(coinbase::crypto::gen_random(16));
+  }
+
+  coinbase::crypto::ss::node_e type = coinbase::crypto::ss::node_e::LEAF;
+  if (level == 0)
+    type = coinbase::crypto::ss::node_e(
+        gen_random_int(int(coinbase::crypto::ss::node_e::AND), int(coinbase::crypto::ss::node_e::THRESHOLD)));
+  else if (level <= 3)
+    type = coinbase::crypto::ss::node_e(
+        gen_random_int(int(coinbase::crypto::ss::node_e::LEAF), int(coinbase::crypto::ss::node_e::THRESHOLD)));
+
+  if (type != coinbase::crypto::ss::node_e::LEAF) {
+    n = gen_random_int(2, 3);
+  }
+  if (type == coinbase::crypto::ss::node_e::THRESHOLD) {
+    t = gen_random_int(1, n - 1);
+  }
+  auto node = new coinbase::crypto::ss::node_t(type, name, t);
+  for (int i = 0; i < n; i++) {
+    auto child = generate_test_ac_node(level + 1);
+    child->parent = node;
+    node->children.push_back(child);
+  }
+  return node;
+}
+
+void generate_test_ac(ecurve_t curve, coinbase::crypto::ss::ac_owned_t& ac) {
+  ac.curve = curve;
+  for (;;) {
+    delete ac.root;
+    ac.root = generate_test_ac_node(0);
+    int n = ac.leaves_count();
+    if (n > 2 && n <= 31) break;  // 2 goes to 2-party
+  }
+  cb_assert(0 == ac.validate_tree());
+}
+
+std::set<coinbase::crypto::pname_t> generate_test_quorum(const coinbase::crypto::ss::ac_t& ac) {
+  std::set<coinbase::crypto::pname_t> all = ac.list_leaf_names();
+  int n = int(all.size());
+
+  std::set<coinbase::crypto::pname_t> result;
+  for (;;) {
+    result.clear();
+    coinbase::bits_t b = coinbase::crypto::gen_random_bits(n);
+
+    int index = 0;
+    for (auto name : all) {
+      if (b[index++]) result.insert(name);
+      if (ac.enough_for_quorum(result)) break;
+    }
+    if (ac.enough_for_quorum(result)) break;
+  }
+  return result;
+}
+
 namespace {
 
 using namespace coinbase::crypto;
@@ -271,6 +338,8 @@ TEST_F(SecretSharing, AccessStructureAccessorsAndValidation) {
   EXPECT_FALSE(empty.has_root());
   EXPECT_FALSE(empty.has_curve());
   EXPECT_EQ(empty.get_root(), nullptr);
+  EXPECT_EQ(empty.find("leaf1"), nullptr);
+  EXPECT_EQ(empty.find_leaf("leaf1"), nullptr);
   EXPECT_FALSE(empty.enough_for_quorum(std::set<pname_t>{"leaf1"}));
   EXPECT_FALSE(empty.enough_for_quorum(ac_shares_t{{"leaf1", bn_t(1)}}));
   EXPECT_ER(empty.validate_tree());
@@ -298,6 +367,18 @@ TEST_F(SecretSharing, AccessStructureAccessorsAndValidation) {
   EXPECT_EQ(ac.get_pub_data_size(simple_and_node), simple_and_node->get_n());
   EXPECT_EQ(ac.get_pub_data_size(simple_threshold_node), simple_threshold_node->threshold);
   EXPECT_EQ(ac.get_pub_data_size(simple_threshold_node->find("leaf1")), 0);
+}
+
+TEST_F(SecretSharing, ACVerifyRejectsNonpositiveThreshold) {
+  const ecurve_t curve = curve_secp256k1;
+  const ecc_point_t Q = x * curve.generator();
+  const ac_pub_shares_t shares{{"leaf", Q}};
+
+  for (int threshold : {0, -1}) {
+    node_t root(node_e::THRESHOLD, "", threshold, {new node_t(node_e::LEAF, "leaf")});
+    ac_t malformed_ac(&root, curve);
+    EXPECT_ER(malformed_ac.verify(Q, shares));
+  }
 }
 
 TEST_F(SecretSharing, ACShare) {
@@ -413,6 +494,21 @@ TEST_F(SecretSharing, ACReconstructExponentEd25519) {
   ecc_point_t P;
   EXPECT_OK(ac.reconstruct_exponent(pub_shares, P));
   EXPECT_EQ(P, x * curve.generator());
+}
+
+TEST_F(SecretSharing, ReconstructExponentRejectsInsufficientThresholdShares) {
+  vartime_scope_t vartime_scope;
+  ecurve_t curve = curve_secp256k1;
+  ac_t ac(simple_threshold_node, curve);
+
+  const ac_shares_t shares = ac.share(curve.order(), x, nullptr);
+  ac_pub_shares_t pub_shares;
+  pub_shares["leaf1"] = shares.at("leaf1") * curve.generator();
+
+  EXPECT_FALSE(ac.enough_for_quorum(pub_shares));
+
+  ecc_point_t P;
+  EXPECT_EQ(ac.reconstruct_exponent(pub_shares, P), E_INSUFFICIENT);
 }
 
 TEST_F(SecretSharing, ReconstructExpRejectsNonSubgroup) {
@@ -548,6 +644,11 @@ TEST_F(SecretSharing, AcOwnedAssignmentAndSerializationPreserveTreeState) {
   EXPECT_EQ(assigned.list_leaf_names(), owned.list_leaf_names());
 
   const buf_t encoded = coinbase::convert(assigned);
+  const ac_t& assigned_view = assigned;
+  EXPECT_EQ(coinbase::convert(assigned_view), encoded);
+  ac_t non_owning;
+  EXPECT_ER(coinbase::convert(non_owning, encoded));
+
   ac_owned_t decoded;
   ASSERT_OK(coinbase::convert(decoded, encoded));
   EXPECT_OK(decoded.validate_tree());
@@ -565,7 +666,81 @@ TEST_F(SecretSharing, AcOwnedAssignmentAndSerializationPreserveTreeState) {
   EXPECT_EQ(moved_target.list_leaf_names(), owned.list_leaf_names());
 }
 
-TEST_F(SecretSharing, AcOwnedSerializationRejectsTooDeepTree) {
+TEST_F(SecretSharing, AcSerializationUsesPreorderForNestedTree) {
+  // Preorder visits z_leaf and zz_leaf before b_leaf; global lexical order would visit b_leaf first.
+  node_t root(
+      node_e::AND, "", 0,
+      {new node_t(node_e::OR, "a_branch", 0, {new node_t(node_e::LEAF, "z_leaf"), new node_t(node_e::LEAF, "zz_leaf")}),
+       new node_t(node_e::LEAF, "b_leaf")});
+  ac_t ac(&root, curve_secp256k1);
+  ASSERT_OK(ac.validate_tree());
+
+  const buf_t encoded = coinbase::convert(ac);
+  coinbase::converter_t reader(encoded);
+  bool exists = false;
+  ecurve_t curve;
+  reader.convert(exists, curve);
+  ASSERT_EQ(reader.get_rv(), SUCCESS);
+  EXPECT_TRUE(exists);
+  EXPECT_EQ(curve, curve_secp256k1);
+
+  struct expected_node_t {
+    node_e type;
+    const char* name;
+    int threshold;
+    uint32_t child_count;
+  };
+  const std::vector<expected_node_t> preorder = {
+      {node_e::AND, "", 0, 2},         {node_e::OR, "a_branch", 0, 2}, {node_e::LEAF, "z_leaf", 0, 0},
+      {node_e::LEAF, "zz_leaf", 0, 0}, {node_e::LEAF, "b_leaf", 0, 0},
+  };
+
+  for (const auto& expected : preorder) {
+    int type = 0;
+    std::string name;
+    int threshold = 0;
+    uint32_t child_count = 0;
+    reader.convert(type, name, threshold);
+    reader.convert_len(child_count);
+    ASSERT_EQ(reader.get_rv(), SUCCESS);
+    EXPECT_EQ(type, int(expected.type));
+    EXPECT_EQ(name, expected.name);
+    EXPECT_EQ(threshold, expected.threshold);
+    EXPECT_EQ(child_count, expected.child_count);
+  }
+  EXPECT_EQ(reader.get_offset(), encoded.size());
+}
+
+TEST_F(SecretSharing, AcOwnedSerializationAcceptsPublicMaximumDepth) {
+  node_t* root = new node_t(node_e::AND, "", 0);
+  node_t* parent = root;
+  for (int level = 2; level < node_t::MAX_AC_TREE_LEVEL; level++) {
+    node_t* child = new node_t(node_e::AND, "node" + std::to_string(level), 0);
+    parent->add_child_node(child);
+    parent = child;
+  }
+  parent->add_child_node(new node_t(node_e::LEAF, "leaf"));
+
+  ac_owned_t owned(root, curve_secp256k1);
+  delete root;
+
+  coinbase::converter_t size_counter(true);
+  owned.convert(size_counter);
+  ASSERT_EQ(size_counter.get_rv(), SUCCESS);
+
+  buf_t encoded(size_counter.get_offset());
+  coinbase::converter_t writer(encoded.data());
+  owned.convert(writer);
+  ASSERT_EQ(writer.get_rv(), SUCCESS);
+
+  ac_owned_t decoded;
+  coinbase::converter_t reader(encoded);
+  decoded.convert(reader);
+  EXPECT_EQ(reader.get_rv(), SUCCESS);
+  EXPECT_EQ(reader.get_offset(), encoded.size());
+}
+
+TEST_F(SecretSharing, AcOwnedSerializationRejectsAbovePublicMaximumDepth) {
   node_t* root = new node_t(node_e::AND, "", 0);
   node_t* parent = root;
   for (int level = 2; level <= node_t::MAX_AC_TREE_LEVEL + 1; level++) {
@@ -621,6 +796,141 @@ TEST_F(SecretSharing, ShareThresholdRejectsNegativeN) {
     EXPECT_EQ(result.first.size(), 3);
     EXPECT_EQ(result.second.size(), threshold);
   }
+}
+
+TEST_F(SecretSharing, CompactSharingMatchesEstablishedLeafShares) {
+  const ecurve_t curve = curve_secp256k1;
+  const auto& G = curve.generator();
+  const buf_t seed = bn_t(0x123456).to_bin(32);
+
+  for (size_t index = 0; index < all_acs.size(); index++) {
+    SCOPED_TRACE(index);
+    ac_t ac(all_acs[index].get_root(), curve);
+    drbg_aes_ctr_t established_drbg(seed);
+    drbg_aes_ctr_t compact_drbg(seed);
+
+    const ac_shares_t established_shares = ac.share(q, x, &established_drbg);
+    ac_compact_priv_t compact_priv;
+    ac_compact_pub_t compact_pub;
+    ac_share_state_t state;
+    ac.share_compact(x, compact_priv, compact_pub, state, &compact_drbg);
+
+    const compact_domain_t domain = ac.get_compact_domain();
+    EXPECT_TRUE(domain.match_compact_pub(compact_pub));
+    ac_compact_pub_t missing_root = compact_pub;
+    missing_root.nodes.erase("");
+    EXPECT_FALSE(domain.match_compact_pub(missing_root));
+
+    ASSERT_EQ(compact_priv.nodes.size(), compact_pub.nodes.size());
+    for (const auto& [name, private_share] : compact_priv.nodes) {
+      const auto [found, public_share] = coinbase::lookup(compact_pub.nodes, name);
+      ASSERT_TRUE(found);
+      EXPECT_EQ(private_share * G, *public_share);
+    }
+
+    ASSERT_EQ(compact_priv.coeffs.size(), compact_pub.coeffs.size());
+    for (const auto& [name, private_coeffs] : compact_priv.coeffs) {
+      const auto [found, public_coeffs] = coinbase::lookup(compact_pub.coeffs, name);
+      ASSERT_TRUE(found);
+      ASSERT_EQ(private_coeffs.size(), public_coeffs->size());
+      for (size_t u = 0; u < private_coeffs.size(); u++) {
+        EXPECT_EQ(private_coeffs[u] * G, (*public_coeffs)[u]);
+      }
+    }
+
+    ASSERT_EQ(established_shares.size(), ac.list_leaf_names().size());
+    for (const auto& [name, established_share] : established_shares) {
+      const auto [found, node_state] = coinbase::lookup(state, name);
+      ASSERT_TRUE(found);
+      EXPECT_EQ(established_share, *node_state);
+
+      ecc_point_t derived_share;
+      ASSERT_OK(ac.get_public_leaf_share(name, compact_pub, derived_share));
+      EXPECT_EQ(established_share * G, derived_share);
+    }
+  }
+}
+
+TEST_F(SecretSharing, CompactRootValueReturnsNotFoundWhenMissing) {
+  const ecurve_t curve = curve_secp256k1;
+  ac_compact_pub_t compact_pub;
+  ecc_point_t root;
+
+  EXPECT_EQ(E_NOT_FOUND, compact_pub.get_root_value(root));
+
+  compact_pub.nodes[""] = curve.generator();
+  EXPECT_OK(compact_pub.get_root_value(root));
+  EXPECT_EQ(curve.generator(), root);
+}
+
+TEST_F(SecretSharing, ValidateCompactPubPointsChecksNodesAndCoefficients) {
+  const ecurve_t curve = curve_secp256k1;
+  ac_compact_pub_t compact_pub;
+  compact_pub.nodes[""] = curve.generator();
+  compact_pub.coeffs["threshold"] = {curve.generator()};
+
+  EXPECT_OK(validate_compact_pub_points(curve, compact_pub));
+
+  compact_pub.coeffs.at("threshold")[0] = curve.infinity();
+  EXPECT_ER(validate_compact_pub_points(curve, compact_pub));
+
+  compact_pub.coeffs.at("threshold")[0] = curve_p256.generator();
+  EXPECT_ER(validate_compact_pub_points(curve, compact_pub));
+
+  compact_pub.coeffs.at("threshold")[0] = curve.generator();
+  compact_pub.nodes.at("") = curve.infinity();
+  EXPECT_ER(validate_compact_pub_points(curve, compact_pub));
+}
+
+TEST_F(SecretSharing, Verify) {
+  const ecurve_t curve = curve_secp256k1;
+  const ecc_point_t Q = x * curve.generator();
+
+  ac_t missing_root(nullptr, curve);
+  EXPECT_ER(missing_root.verify(Q, {}));
+
+  ac_t missing_curve(simple_and_node);
+  EXPECT_ER(missing_curve.verify(Q, {}));
+
+  ac_t valid_ac(simple_and_node, curve);
+  EXPECT_ER(valid_ac.verify(x * curve_p256.generator(), {}));
+
+  for (const node_t* root : all_roots) {
+    ac_t ac(root, curve);
+    ac_shares_t shares;
+    ac_internal_shares_t internal_shares;
+    ac_internal_pub_shares_t pub_data;
+    ASSERT_OK(ac.share_with_internals(q, x, shares, internal_shares, pub_data));
+    EXPECT_OK(ac.verify(Q, pub_data));
+
+    const auto leaf_names = ac.list_leaf_names();
+    ASSERT_FALSE(leaf_names.empty());
+    const auto& leaf_name = *leaf_names.begin();
+
+    ac_pub_shares_t tampered_pub_data = pub_data;
+    tampered_pub_data.at(leaf_name) = tampered_pub_data.at(leaf_name) + curve.generator();
+    EXPECT_ER(ac.verify(Q, tampered_pub_data));
+
+    ac_pub_shares_t missing_pub_data = pub_data;
+    missing_pub_data.erase(leaf_name);
+    EXPECT_ER(ac.verify(Q, missing_pub_data));
+  }
+}
+
+TEST_F(SecretSharing, VerifyRejectsInconsistentThresholdSharingAfterReconstruction) {
+  const ecurve_t curve = curve_secp256k1;
+  ac_t ac(simple_threshold_node, curve);
+
+  const ac_shares_t shares = ac.share(q, x);
+  ac_pub_shares_t pub_shares;
+  for (const auto& [name, share] : shares) pub_shares[name] = share * curve.generator();
+
+  pub_shares.at("leaf3") = pub_shares.at("leaf3") + curve.generator();
+
+  ecc_point_t reconstructed_Q;
+  ASSERT_OK(ac.reconstruct_exponent(pub_shares, reconstructed_Q));
+  EXPECT_EQ(reconstructed_Q, x * curve.generator());
+  EXPECT_ER(ac.verify(reconstructed_Q, pub_shares));
 }
 
 }  // namespace

@@ -47,7 +47,7 @@ For a local build, first build cb-mpc, then run these commands from the reposito
 cmake -S demo-api/pve -B build/pve-demo \
   -DCBMPC_INCLUDE_DIR="$PWD/include" \
   -DCBMPC_LIBRARY="$PWD/lib/Debug/libcbmpc.a" \
-  -DCBMPC_OPENSSL_ROOT="$PWD/build/openssl-3.6.4"
+  -DCBMPC_OPENSSL_ROOT="$PWD/build/openssl-4.0.3"
 cmake --build build/pve-demo
 ctest --test-dir build/pve-demo --output-on-failure
 build/pve-demo/mpc-demo-api-pve

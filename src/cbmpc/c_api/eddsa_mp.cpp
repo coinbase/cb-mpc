@@ -89,6 +89,7 @@ cbmpc_error_t cbmpc_eddsa_mp_dkg_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t 
 
     const auto vsi = validate_cmem(sid_in);
     if (vsi) return vsi;
+    if (sid_in.size != 0) return E_BADARG;
 
     std::vector<std::string_view> quorum_names;
     const auto vqn = to_cpp_quorum_party_names(quorum_party_names, quorum_party_names_count, quorum_names);
@@ -100,7 +101,7 @@ cbmpc_error_t cbmpc_eddsa_mp_dkg_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t 
 
     job_mp_cpp_ctx_t ctx(job);
 
-    coinbase::buf_t sid(sid_in.data, sid_in.size);
+    coinbase::buf_t sid;
     coinbase::buf_t key_blob;
     const coinbase::error_t rv =
         coinbase::api::eddsa_mp::dkg_ac(ctx.job, curve_cpp, sid, ac_cpp, quorum_names, key_blob);
@@ -206,6 +207,7 @@ cbmpc_error_t cbmpc_eddsa_mp_refresh_ac(const cbmpc_mp_job_t* job, cmem_t sid_in
 
     const auto vsi = validate_cmem(sid_in);
     if (vsi) return vsi;
+    if (sid_in.size != 0) return E_BADARG;
     const auto vkb = validate_cmem(ac_key_blob);
     if (vkb) return vkb;
 
@@ -219,7 +221,7 @@ cbmpc_error_t cbmpc_eddsa_mp_refresh_ac(const cbmpc_mp_job_t* job, cmem_t sid_in
 
     job_mp_cpp_ctx_t ctx(job);
 
-    coinbase::buf_t sid(sid_in.data, sid_in.size);
+    coinbase::buf_t sid;
     coinbase::buf_t new_key;
     const coinbase::error_t rv =
         coinbase::api::eddsa_mp::refresh_ac(ctx.job, sid, view_cmem(ac_key_blob), ac_cpp, quorum_names, new_key);
@@ -251,6 +253,68 @@ cbmpc_error_t cbmpc_eddsa_mp_refresh_ac(const cbmpc_mp_job_t* job, cmem_t sid_in
       cbmpc_cmem_free(*out_new_ac_key_blob);
       *out_new_ac_key_blob = cmem_t{nullptr, 0};
     }
+    return E_GENERAL;
+  }
+}
+
+cbmpc_error_t cbmpc_eddsa_mp_change_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curve, cmem_t old_ac_key_blob,
+                                       const cbmpc_access_structure_t* old_access_structure,
+                                       const cbmpc_access_structure_t* new_access_structure,
+                                       const char* const* quorum_party_names, int quorum_party_names_count,
+                                       cmem_t* out_new_ac_key_blob, cmem_t* out_sid) {
+  try {
+    if (!out_new_ac_key_blob || !out_sid || out_new_ac_key_blob == out_sid) return E_BADARG;
+    if (memory_ranges_overlap(old_ac_key_blob, *out_new_ac_key_blob) ||
+        memory_ranges_overlap(old_ac_key_blob, *out_sid))
+      return E_BADARG;
+    *out_new_ac_key_blob = cmem_t{nullptr, 0};
+    *out_sid = cmem_t{nullptr, 0};
+
+    const auto vjob = validate_mp_job(job);
+    if (vjob) return vjob;
+    coinbase::api::curve_id curve_cpp;
+    const auto cconv = to_cpp_curve(curve, curve_cpp);
+    if (cconv) return cconv;
+    const auto vkb = validate_cmem(old_ac_key_blob);
+    if (vkb) return vkb;
+
+    std::vector<std::string_view> quorum_names;
+    const auto vqn = to_cpp_quorum_party_names(quorum_party_names, quorum_party_names_count, quorum_names);
+    if (vqn) return vqn;
+    coinbase::api::access_structure_t old_ac_cpp;
+    const auto voac = to_cpp_access_structure(old_access_structure, old_ac_cpp);
+    if (voac) return voac;
+    coinbase::api::access_structure_t new_ac_cpp;
+    const auto vnac = to_cpp_access_structure(new_access_structure, new_ac_cpp);
+    if (vnac) return vnac;
+
+    job_mp_cpp_ctx_t ctx(job);
+    coinbase::buf_t sid;
+    coinbase::buf_t new_key;
+    const coinbase::error_t rv = coinbase::api::eddsa_mp::change_ac(ctx.job, curve_cpp, sid, view_cmem(old_ac_key_blob),
+                                                                    old_ac_cpp, new_ac_cpp, quorum_names, new_key);
+    if (rv) return rv;
+
+    const auto r_key = alloc_cmem_from_buf(new_key, out_new_ac_key_blob);
+    if (r_key) return r_key;
+    const auto r_sid = alloc_cmem_from_buf(sid, out_sid);
+    if (r_sid) {
+      cbmpc_cmem_free(*out_new_ac_key_blob);
+      *out_new_ac_key_blob = cmem_t{nullptr, 0};
+      return r_sid;
+    }
+    return CBMPC_SUCCESS;
+  } catch (const std::bad_alloc&) {
+    cbmpc_cmem_free(*out_new_ac_key_blob);
+    *out_new_ac_key_blob = cmem_t{nullptr, 0};
+    cbmpc_cmem_free(*out_sid);
+    *out_sid = cmem_t{nullptr, 0};
+    return E_INSUFFICIENT;
+  } catch (...) {
+    cbmpc_cmem_free(*out_new_ac_key_blob);
+    *out_new_ac_key_blob = cmem_t{nullptr, 0};
+    cbmpc_cmem_free(*out_sid);
+    *out_sid = cmem_t{nullptr, 0};
     return E_GENERAL;
   }
 }

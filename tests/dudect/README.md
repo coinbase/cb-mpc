@@ -45,6 +45,8 @@ uint8_t test_mod_add(uint8_t* data)
 
 With both function pointers assigned, a specialized dudect test implementation can be created through a function such as `run_dudect_leakage_test`, which has slightly different variations for each test. The most relevant of these differences comes in the form of the value for `measurement_threshold` which has conditions to prevent a leakage test from overflowing and running indefinitely.
 
+The modular-arithmetic tests (`dudect_mod_test.cpp`) instead take a single verdict after a fixed budget of `VERDICT_MEASUREMENTS` uncropped measurements (only a `|t| > 500` signal stops earlier). dudect recomputes about 100 t-statistics after every batch, so stopping at the first `|t| > 10` lets ordinary timing noise on virtualized CI runners fail a random test early in the run.
+
 ## Running Dudect
 
 In order to run a dudect test, the command `make dudect` is used along with an optional filter on the tests run.

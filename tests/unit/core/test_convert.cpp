@@ -199,6 +199,14 @@ TEST(CoreConvert, ConvertLenAllowsMaxValue) {
   EXPECT_EQ(len, converter_t::MAX_CONVERT_LEN);
 }
 
+TEST(CoreConvert, ConverterRejectsOversizedInputBeforeDecoding) {
+  byte_t data = 0;
+  int32_t value = 42;
+
+  EXPECT_NE(deser(mem_t(&data, static_cast<int>(converter_t::MAX_CONVERT_LEN) + 1), value), SUCCESS);
+  EXPECT_EQ(value, 42);
+}
+
 TEST(CoreConvert, ConvertLenTruncatedInputFailsWithoutConsumingGarbageLength) {
   byte_t bin[] = {0x80};
   converter_t converter(mem_t(bin, sizeof(bin)));

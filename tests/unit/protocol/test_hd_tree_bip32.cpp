@@ -77,4 +77,15 @@ TEST(HDTreeBip32, DetectsDuplicateDerivationPaths) {
       bip32_path_t::has_duplicate({bip32_path_t(first, 3), bip32_path_t(sibling, 3), bip32_path_t(duplicate, 3)}));
 }
 
+TEST(HDTreeBip32, DetectsHardenedIndices) {
+  const uint32_t non_hardened[] = {0, 1, 0x7fffffff};
+  const uint32_t hardened_last[] = {0, 0x80000000};
+  const uint32_t hardened_max[] = {0xffffffff};
+
+  EXPECT_FALSE(bip32_path_t::has_hardened_index({}));
+  EXPECT_FALSE(bip32_path_t::has_hardened_index({bip32_path_t(), bip32_path_t(non_hardened, 3)}));
+  EXPECT_TRUE(bip32_path_t::has_hardened_index({bip32_path_t(non_hardened, 3), bip32_path_t(hardened_last, 2)}));
+  EXPECT_TRUE(bip32_path_t::has_hardened_index({bip32_path_t(hardened_max, 1)}));
+}
+
 }  // namespace

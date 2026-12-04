@@ -2,6 +2,8 @@
 
 #include <cbmpc/internal/protocol/ecdsa_2p.h>
 #include <cbmpc/internal/protocol/ecdsa_mp.h>
+#include <cbmpc/internal/protocol/ecdsa_mp_cb_dkls.h>
+#include <cbmpc/internal/protocol/ecdsa_mp_hlnr.h>
 
 #include "local_network/mpc_runner.h"
 #include "mpc_util.h"
@@ -172,8 +174,147 @@ static void BM_ecdsa_mp_sign(benchmark::State& state) {
     auto result = run_bm_mpc(bm_runner, [&sid, &keys, &data](job_mp_t& job) {
       int i = job.get_party_idx();
       buf_t sig;
-      ecdsampc::sign(job, keys[i], data, party_idx_t(0), sig);
+      ecdsampc::sign_hlnr(job, keys[i], data, party_idx_t(0), sig);
     });
+
+    state.SetIterationTime(result.time);
+    state.counters["s_size"] = result.send_message_size;
+    state.counters["r_size"] = result.receive_message_size;
+  }
+}
+
+static void BM_ecdsa_mp_sign_cb_dkls(benchmark::State& state) {
+  // Rounds as run through the public API, which generates a fresh sid first.
+  std::vector<std::vector<msg_count_t>> msg_counts = {
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // GenerateSID-Fixed-MP
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // cb-DKLs-Sign-0 (OT-RVOLE msg0)
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // cb-DKLs-Sign-1
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // cb-DKLs-Sign-2
+      {{0, 3}, {1, 0}, {1, 0}, {1, 0}},          // cb-DKLs-Sign-3: (u_i, w_i) to party 0
+      {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}},  // cb-DKLs-Sign-Output
+  };
+  auto bm_runner = init_mpc_benchmarking(state, msg_counts);
+
+  auto pre_mpc_runner = std::make_unique<testutils::mpc_runner_t>(4);
+  buf_t sid;
+  ecurve_t curve = crypto::curve_secp256k1;
+  std::array<ecdsampc::key_t, 4> keys;
+  pre_mpc_runner->run_mpc(
+      [&curve, &sid, &keys](job_mp_t& job) { ecdsampc::dkg(job, curve, keys[job.get_party_idx()], sid); });
+
+  buf_t data = crypto::gen_random(32);
+
+  for (auto _ : state) {
+    auto result = run_bm_mpc(bm_runner, [&keys, &data](job_mp_t& job) {
+      int i = job.get_party_idx();
+      buf_t sign_sid;
+      buf_t sig;
+      ecdsampc::sign_cb_dkls(job, keys[i], sign_sid, data, party_idx_t(0), sig);
+    });
+
+    state.SetIterationTime(result.time);
+    state.counters["s_size"] = result.send_message_size;
+    state.counters["r_size"] = result.receive_message_size;
+  }
+}
+
+static void BM_ecdsa_mp_sign_cb_dkls_2p(benchmark::State& state) {
+  std::vector<std::vector<msg_count_t>> msg_counts = {
+      {{1, 1}, {1, 1}},      // GenerateSID-Fixed-MP
+      {{1, 1}, {1, 1}},      // cb-DKLs-Sign-0 (OT-RVOLE msg0)
+      {{1, 1}, {1, 1}},      // cb-DKLs-Sign-1
+      {{1, 1}, {1, 1}},      // cb-DKLs-Sign-2
+      {{0, 1}, {1, 0}},      // cb-DKLs-Sign-3: (u_i, w_i) to party 0
+      {{-1, -1}, {-1, -1}},  // cb-DKLs-Sign-Output
+  };
+  auto bm_runner = init_mpc_benchmarking(state, msg_counts);
+
+  auto pre_mpc_runner = std::make_unique<testutils::mpc_runner_t>(-2);
+  buf_t sid;
+  ecurve_t curve = crypto::curve_secp256k1;
+  std::array<ecdsampc::key_t, 2> keys;
+  pre_mpc_runner->run_mpc(
+      [&curve, &sid, &keys](job_mp_t& job) { ecdsampc::dkg(job, curve, keys[job.get_party_idx()], sid); });
+
+  buf_t data = crypto::gen_random(32);
+
+  for (auto _ : state) {
+    auto result = run_bm_mpc(bm_runner, [&keys, &data](job_mp_t& job) {
+      int i = job.get_party_idx();
+      buf_t sign_sid;
+      buf_t sig;
+      ecdsampc::sign_cb_dkls(job, keys[i], sign_sid, data, party_idx_t(0), sig);
+    });
+
+    state.SetIterationTime(result.time);
+    state.counters["s_size"] = result.send_message_size;
+    state.counters["r_size"] = result.receive_message_size;
+  }
+}
+
+// cb-DKLs-spec Section 3.6, Phase I: offline OT precomputation for `count` future signings.
+static void BM_ecdsa_mp_cb_dkls_precompute_ot(benchmark::State& state) {
+  const int count = int(state.range(2));
+  std::vector<std::vector<msg_count_t>> msg_counts = {
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // GenerateSID-Fixed-MP (batch OT sid)
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // Sender-Random-OT msgS->R
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // Sender-Random-OT msgR->S
+      {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}},  // sender output and per-signing split
+  };
+  auto bm_runner = init_mpc_benchmarking(state, msg_counts);
+
+  for (auto _ : state) {
+    auto result = run_bm_mpc(bm_runner, [count](job_mp_t& job) {
+      buf_t batch_ot_sid;
+      std::vector<ecdsampc::batch_precomp_ot_info_t> infos;
+      ecdsampc::batch_precomp_ot_info_t::generate(job, batch_ot_sid, count, infos);
+    });
+
+    state.SetIterationTime(result.time);
+    state.counters["s_size"] = result.send_message_size;
+    state.counters["r_size"] = result.receive_message_size;
+  }
+}
+
+// cb-DKLs-spec Section 3.6, Phase II: online signing with one precomputed OT entry. The OT-RVOLE
+// preliminary round is skipped, so signing takes one round fewer than BM_ecdsa_mp_sign_cb_dkls.
+static void BM_ecdsa_mp_sign_cb_dkls_precomputed(benchmark::State& state) {
+  std::vector<std::vector<msg_count_t>> msg_counts = {
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // GenerateSID-Fixed-MP
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // cb-DKLs-Sign-1
+      {{3, 3}, {3, 3}, {3, 3}, {3, 3}},          // cb-DKLs-Sign-2
+      {{0, 3}, {1, 0}, {1, 0}, {1, 0}},          // cb-DKLs-Sign-3: (u_i, w_i) to party 0
+      {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}},  // cb-DKLs-Sign-Output
+  };
+  auto bm_runner = init_mpc_benchmarking(state, msg_counts);
+
+  auto pre_mpc_runner = std::make_unique<testutils::mpc_runner_t>(4);
+  buf_t sid;
+  ecurve_t curve = crypto::curve_secp256k1;
+  std::array<ecdsampc::key_t, 4> keys;
+  pre_mpc_runner->run_mpc(
+      [&curve, &sid, &keys](job_mp_t& job) { ecdsampc::dkg(job, curve, keys[job.get_party_idx()], sid); });
+
+  // Entries are single-use, so precompute one per iteration outside the timed region.
+  const int entries = int(state.max_iterations);
+  std::array<std::vector<ecdsampc::batch_precomp_ot_info_t>, 4> precomp;
+  pre_mpc_runner->run_mpc([&precomp, entries](job_mp_t& job) {
+    buf_t batch_ot_sid;
+    ecdsampc::batch_precomp_ot_info_t::generate(job, batch_ot_sid, entries, precomp[job.get_party_idx()]);
+  });
+
+  buf_t data = crypto::gen_random(32);
+
+  int entry = 0;
+  for (auto _ : state) {
+    auto result = run_bm_mpc(bm_runner, [&keys, &data, &precomp, entry](job_mp_t& job) {
+      int i = job.get_party_idx();
+      buf_t sign_sid;
+      buf_t sig;
+      ecdsampc::sign_cb_dkls_precomputed(job, keys[i], sign_sid, data, std::move(precomp[i][entry]), party_idx_t(0),
+                                         sig);
+    });
+    entry++;
 
     state.SetIterationTime(result.time);
     state.counters["s_size"] = result.send_message_size;
@@ -216,7 +357,7 @@ static void BM_ecdsa_mp_sign_2p(benchmark::State& state) {
     auto result = run_bm_mpc(bm_runner, [&keys, &data](job_mp_t& job) {
       int i = job.get_party_idx();
       buf_t sig;
-      ecdsampc::sign(job, keys[i], data, party_idx_t(0), test_ot_role(2), sig);
+      ecdsampc::sign_hlnr(job, keys[i], data, party_idx_t(0), test_ot_role(2), sig);
     });
 
     state.SetIterationTime(result.time);
@@ -258,12 +399,36 @@ BENCHMARK(BM_ecdsa_mp_refresh)
     ->Iterations(10);
 BENCHMARK(BM_ecdsa_mp_sign)
     ->UseManualTime()
-    ->Name("ECDSA-MPC-Sign-MP")
+    ->Name("ECDSA-MPC-Sign-HLNR-MP")
     ->ArgsProduct({{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1, 2, 3}})
+    ->Iterations(10);
+
+BENCHMARK(BM_ecdsa_mp_sign_cb_dkls)
+    ->UseManualTime()
+    ->Name("ECDSA-MPC-Sign-cb-DKLs-MP")
+    ->ArgsProduct({{1, 2, 3, 4, 5, 6}, {0, 1, 2, 3}})
     ->Iterations(10);
 
 BENCHMARK(BM_ecdsa_mp_sign_2p)
     ->UseManualTime()
-    ->Name("ECDSA-MPC-Sign-2P")
+    ->Name("ECDSA-MPC-Sign-HLNR-2P")
     ->ArgsProduct({{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, {0, 1}})
+    ->Iterations(10);
+
+BENCHMARK(BM_ecdsa_mp_sign_cb_dkls_2p)
+    ->UseManualTime()
+    ->Name("ECDSA-MPC-Sign-cb-DKLs-2P")
+    ->ArgsProduct({{1, 2, 3, 4, 5, 6}, {0, 1}})
+    ->Iterations(10);
+
+BENCHMARK(BM_ecdsa_mp_cb_dkls_precompute_ot)
+    ->UseManualTime()
+    ->Name("ECDSA-MPC-cb-DKLs-PrecomputeOT-MP")
+    ->ArgsProduct({{1, 2, 3, 4}, {0, 1, 2, 3}, {1, 16, 64}})
+    ->Iterations(10);
+
+BENCHMARK(BM_ecdsa_mp_sign_cb_dkls_precomputed)
+    ->UseManualTime()
+    ->Name("ECDSA-MPC-Sign-cb-DKLs-Precomputed-MP")
+    ->ArgsProduct({{1, 2, 3, 4, 5}, {0, 1, 2, 3}})
     ->Iterations(10);

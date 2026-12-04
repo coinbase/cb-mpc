@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stdint.h>
+#include <vector>
+
 #include <cbmpc/api/curve.h>
 #include <cbmpc/core/access_structure.h>
 #include <cbmpc/core/buf.h>
@@ -12,7 +15,21 @@
 // Security note: key blobs contain private key-share material. See
 // SECURE_USAGE.md for blob confidentiality, integrity, and trust-boundary
 // requirements.
+//
+// Signing protocol selection:
+// - The default ECDSA-MP signer is cb-DKLs (`signing_protocol::cb_dkls`).
+// - Existing `sign_additive()` / `sign_ac()` calls therefore use cb-DKLs after upgrade.
+// - Mixed-version deployments must explicitly select `signing_protocol::hlnr` on upgraded
+//   parties so they remain wire-compatible with peers still running the legacy HLNR signer.
+// - Key blobs are protocol-neutral: the same additive/AC key material can be used with either
+//   signing protocol. There is no key-migration step.
 namespace coinbase::api::ecdsa_mp {
+
+// Stable public protocol selector. Numeric values are part of the C ABI.
+enum class signing_protocol : uint32_t {
+  cb_dkls = 1,
+  hlnr = 2,
+};
 
 // Run the multi-party key generation protocol.
 //
@@ -33,8 +50,8 @@ error_t dkg_additive(const job_mp_t& job, curve_id curve, buf_t& key_blob, buf_t
 // - The output key blob represents an access-structure key share and
 //   is not directly usable with `sign_additive()`. Use `sign_ac()` to sign with an online
 //   quorum (it derives additive shares internally).
-// - `sid` is an in/out session id used by the protocol. Callers may pass an
-//   empty buffer to let the protocol derive one.
+// - `sid` receives the session id derived by the protocol. Any previous
+//   contents are discarded.
 //
 // Supported curves: `curve_id::p256`, `curve_id::secp256k1`.
 error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_structure_t& access_structure,
@@ -44,6 +61,10 @@ error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_str
 //
 // `sid` is an in/out session id used by the refresh protocol. Callers may pass
 // an empty buffer to let the protocol derive one.
+//
+// `new_key_blob` may be the same buffer as `key_blob` (in-place refresh). On error,
+// `new_key_blob` is left empty, unless it overlaps `key_blob`; then it is left
+// unchanged so the caller keeps the old share.
 error_t refresh_additive(const job_mp_t& job, buf_t& sid, mem_t key_blob, buf_t& new_key_blob);
 
 // Refresh an existing key share set using the access-structure refresh protocol.
@@ -53,12 +74,35 @@ error_t refresh_additive(const job_mp_t& job, buf_t& sid, mem_t key_blob, buf_t&
 // - The output key blob represents an access-structure key share and
 //   is not directly usable with `sign_additive()`. Use `sign_ac()` to sign with an online
 //   quorum (it derives additive shares internally).
-// - `sid` is an in/out session id used by the protocol. Callers may pass an
-//   empty buffer to let the protocol derive one.
+// - `sid` receives the session id derived by the protocol. Any previous
+//   contents are discarded.
+// - The storage referenced by `key_blob` must not overlap `sid`. On overlap,
+//   the function returns `E_BADARG` without modifying either output.
+// - `new_key_blob` may be the same buffer as `key_blob` (in-place refresh). On any
+//   other error, `new_key_blob` is left empty, unless it overlaps `key_blob`; then
+//   it is left unchanged so the caller keeps the old share.
 error_t refresh_ac(const job_mp_t& job, buf_t& sid, mem_t key_blob, const access_structure_t& access_structure,
                    const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob);
 
-// Sign a message with ECDSA-MP and output signature on `sig_receiver`.
+// Change the access structure protecting a threshold DKG key without changing
+// its public key.
+//
+// `job.party_names` must be exactly the union of `quorum_party_names` and the
+// leaves of `new_access_structure`. The active parties must satisfy
+// `old_access_structure` and contain only its leaves.
+//
+// Parties that are leaves of `old_access_structure` must provide their
+// `old_key_blob`. New-only parties pass an empty blob. The function returns a
+// new key blob on parties in `new_access_structure`; active old-only parties
+// receive an empty `new_key_blob`. `sid` is output on every participating
+// party.
+// `sid`, `new_key_blob`, and the storage referenced by `old_key_blob` must not
+// overlap. On overlap, the function returns `E_BADARG` without modifying either output.
+error_t change_ac(const job_mp_t& job, curve_id curve, buf_t& sid, mem_t old_key_blob,
+                  const access_structure_t& old_access_structure, const access_structure_t& new_access_structure,
+                  const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob);
+
+// Sign a message with ECDSA-MP (default: cb-DKLs) and output signature on `sig_receiver`.
 //
 // Output signature is DER encoded.
 //
@@ -67,11 +111,24 @@ error_t refresh_ac(const job_mp_t& job, buf_t& sid, mem_t key_blob, const access
 // On any error, `sig_der` is cleared.
 error_t sign_additive(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_t sig_receiver, buf_t& sig_der);
 
+// Sign a message with an explicitly selected ECDSA-MP signing protocol and output the
+// DER-encoded signature on `sig_receiver`.
+//
+// Unknown protocol values are rejected with `E_BADARG`. All parties in a signing session
+// must select the same protocol before the MPC call begins; there is no in-protocol
+// negotiation or fallback. Key blobs are protocol-neutral, so the same blob works with
+// either protocol.
+//
+// `sig_der` is cleared on entry and stays empty on any error. The signature is returned
+// only on `sig_receiver`; on other parties, `sig_der` may be left empty on success.
+error_t sign_additive_using_protocol(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_t sig_receiver,
+                                     signing_protocol protocol, buf_t& sig_der);
+
 // Sign a message with ECDSA-MP using an access-structure key share (from
-// `dkg_ac` / `refresh_ac`).
+// `dkg_ac` / `refresh_ac` / `change_ac`). Default protocol: cb-DKLs.
 //
 // This API first derives an additive-share signing key for the **online** signing
-// parties in `job.party_names` and then runs the normal `sign_additive()` protocol among
+// parties in `job.party_names` and then runs the selected signing protocol among
 // those parties.
 //
 // Notes:
@@ -82,6 +139,15 @@ error_t sign_additive(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_
 // - On any error, `sig_der` is cleared.
 error_t sign_ac(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t& access_structure, mem_t msg,
                 party_idx_t sig_receiver, buf_t& sig_der);
+
+// Sign a message with an access-structure key share, using an explicitly selected ECDSA-MP
+// signing protocol.
+//
+// Behaves like `sign_ac()`, except that the signing protocol is chosen by `protocol`
+// instead of defaulting to cb-DKLs. Protocol selection rules and `sig_der` semantics are
+// the same as for `sign_additive_using_protocol()`.
+error_t sign_ac_using_protocol(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t& access_structure,
+                               mem_t msg, party_idx_t sig_receiver, signing_protocol protocol, buf_t& sig_der);
 
 // Get the compressed public key from a key blob (SEC1 compressed point).
 //

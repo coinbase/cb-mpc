@@ -2,6 +2,7 @@
 
 #include <cbmpc/internal/crypto/base.h>
 #include <cbmpc/internal/crypto/base_bn256.h>
+#include <cbmpc/internal/crypto/base_mod.h>
 #include <cbmpc/internal/crypto/ro.h>
 
 #include "utils/test_macros.h"
@@ -15,11 +16,6 @@ bn_t limbs_to_bn(const uint64_t limbs[8]) {
   buf_t bin(64);
   for (int i = 0; i < 8; ++i) coinbase::be_set_8(bin.data() + 8 * (7 - i), limbs[i]);
   return bn_t::from_bin(bin);
-}
-
-bn_t wide_to_bn(const uint320_t& value) {
-  uint64_t limbs[8] = {value.w0, value.w1, value.w2, value.w3, value.w4, 0, 0, 0};
-  return limbs_to_bn(limbs);
 }
 
 TEST(BigNumber256, LimbAddAndSubUseFullWidth) {
@@ -38,92 +34,6 @@ TEST(BigNumber256, LimbAddAndSubUseFullWidth) {
   borrow = 0;
   EXPECT_EQ(subx(0, 1, borrow), 0xffffffffffffffffULL);
   EXPECT_EQ(borrow, 1);
-}
-
-TEST(BigNumber256, Elementary) {
-  const mod_t q = bn_t::from_string("7237005577332262213973186563042994240857116359379907606001950938285454250989");
-
-  bn256_t zero = 0;
-  bn256_t one = 1;
-
-  for (int i = 0; i < 10000; i++) {
-    auto a = bn256_t::rand(q);
-    bn_t a_bn = a;
-    auto b = bn256_t::rand(q);
-    bn_t b_bn = b;
-    auto c = bn256_t::rand(q);
-    bn_t c_bn;
-
-    MODULO(q) {
-      c_bn = a_bn + b_bn;
-      ASSERT_EQ(bn_t(a + b), c_bn);
-
-      c_bn = a_bn - b_bn;
-      ASSERT_EQ(bn_t(a - b), c_bn);
-
-      c_bn = a_bn * b_bn;
-      ASSERT_EQ(bn_t(a * b), c_bn);
-
-      ASSERT_EQ(a + zero, a);
-      ASSERT_EQ(a - zero, a);
-      ASSERT_EQ(zero - a, -a);
-      ASSERT_EQ(a - b, -(b - a));
-      ASSERT_NE(a + one, a);
-      ASSERT_NE(a - one, a);
-      ASSERT_EQ(a + b, b + a);
-      ASSERT_EQ(a * one, a);
-      ASSERT_EQ(a * zero, zero);
-      ASSERT_EQ(a * b, b * a);
-      ASSERT_EQ(a + (b + c), (a + b) + c);
-      ASSERT_EQ(a * (b + c), a * b + a * c);
-      ASSERT_EQ(a * (b - c), a * b - a * c);
-
-      b = a;
-      ASSERT_EQ(a * a.inv_mod(q), one);
-    }
-  }
-}
-
-TEST(BigNumber256, MontgomeryMatchesReferenceOnSecp256k1) {
-  const mod_t& q = curve_secp256k1.order();
-
-  const bn_t a = bn_t::rand(q);
-  const bn_t b = bn_t::rand(q);
-  const bn_t mul_expected = q.mul(a, b);
-  const bn256_t a256(a);
-  const bn256_t b256(b);
-
-  MODULO(q) {
-    ASSERT_EQ((bn_t)a256.to_mont().from_mont(), a);
-    ASSERT_EQ((bn_t)bn256_t::mont_mul(a256.to_mont(), b256.to_mont()).from_mont(), mul_expected);
-  }
-}
-
-TEST(BigNumber256, SerializationRoundTripAndBoundaries) {
-  const mod_t& q = curve_secp256k1.order();
-  const bn256_t zero = 0;
-  const bn256_t one = 1;
-  const bn256_t max_value(q.value() - 1);
-
-  for (const bn256_t& value : {zero, one, max_value}) {
-    const buf_t bin = value.to_bin();
-    ASSERT_EQ(bin.size(), 32);
-    const bn256_t roundtrip = bn256_t::from_bin(bin);
-    EXPECT_TRUE(roundtrip == value);
-  }
-
-  buf_t short_bin(31);
-  memset(short_bin.data(), 0, 31);
-  EXPECT_CB_ASSERT(bn256_t::from_bin(short_bin), "bin.size == 32");
-}
-
-TEST(BigNumber256, ConvertRoundTrip) {
-  const bn256_t value = bn256_t::rand(curve_secp256k1.order());
-  const buf_t serialized = coinbase::convert(value);
-
-  bn256_t roundtrip;
-  ASSERT_EQ(coinbase::convert(roundtrip, serialized), SUCCESS);
-  EXPECT_TRUE(roundtrip == value);
 }
 
 TEST(BigNumber256, UInt256StringHelpersAndLittleEndianRoundTrip) {
@@ -159,98 +69,144 @@ TEST(BigNumber256, UInt256ReferenceOperations) {
   uint256_t::sqr(sqr_regular, a);
   EXPECT_EQ(limbs_to_bn(sqr_noasm), a.to_bn() * a.to_bn());
   EXPECT_EQ(limbs_to_bn(sqr_regular), a.to_bn() * a.to_bn());
-
-  const uint256_t q = uint256_t::from_bn(curve_secp256k1.order().value());
-  EXPECT_EQ(uint256_t::get_mont_rr(q).to_bn(), (bn_t(1) << 512) % curve_secp256k1.order());
-
-  const bn_t wide = (bn_t(1) << 300) + (bn_t(0x1234) << 128) + 0x5678;
-  uint320_t parsed_wide;
-  parsed_wide.from_bn(wide);
-  EXPECT_EQ(wide_to_bn(parsed_wide), wide);
-
-  const uint320_t mu = uint320_t::get_barrett_mu(q);
-  EXPECT_EQ(wide_to_bn(mu), (bn_t(1) << 512) / q.to_bn());
 }
 
-TEST(BigNumber256, ComparisonsBitsPowersAndCompoundOperators) {
-  bn256_t value;
-  value = uint64_t(5);
-  EXPECT_TRUE(value == 5);
-  EXPECT_FALSE(value != 5);
+// ------------------------------------------------------------------------------------------------
+// raw256 modular arithmetic (the fast path of mod_t for moduli with exactly four 64-bit limbs).
+//
+// Each check compares the dispatched implementation (AArch64 assembly, x86-64 BMI2/ADX assembly, or the
+// portable fallback, depending on the CPU) against an OpenSSL reference, so a carry bug in whichever path
+// the platform runs is caught.
+// ------------------------------------------------------------------------------------------------
 
-  const bn_t assigned = (bn_t(1) << 200) + 17;
-  value = assigned;
-  EXPECT_EQ(bn_t(value), assigned);
+void bn_to_limbs(const bn_t& v, uint64_t* out, int count) {
+  const buf_t bin = v.to_bin(8 * count);
+  for (int i = 0; i < count; ++i) out[i] = coinbase::be_get_8(bin.data() + 8 * (count - 1 - i));
+}
 
-  const bn256_t a = bn_t(17);
-  const bn256_t b = bn_t(23);
-  EXPECT_TRUE(a != b);
-  EXPECT_TRUE(a < b);
-  EXPECT_TRUE(a <= b);
-  EXPECT_TRUE(b > a);
-  EXPECT_TRUE(b >= a);
-  EXPECT_TRUE(a <= a);
-  EXPECT_TRUE(a >= a);
+bn_t limbs4_to_bn(const uint64_t limbs[4]) {
+  buf_t bin(32);
+  for (int i = 0; i < 4; ++i) coinbase::be_set_8(bin.data() + 8 * (3 - i), limbs[i]);
+  return bn_t::from_bin(bin);
+}
 
-  for (const int bit : {0, 63, 64, 127, 128, 191, 192, 255}) {
-    EXPECT_EQ(bn_t(bn256_t::two_to_pow(bit)), bn_t(1) << bit);
+bn_t reference_mod(const bn_t& x, const bn_t& m) {
+  vartime_scope_t vartime;
+  return x % m;
+}
+
+struct raw256_modulus_t {
+  bn_t m;
+  uint64_t m_limbs[4];
+  uint64_t mu_limbs[5];
+};
+
+raw256_modulus_t make_raw256_modulus(const bn_t& m) {
+  raw256_modulus_t r;
+  r.m = m;
+  const mod_t mod(m);
+  EXPECT_GT(m.get_bits_count(), 192);
+  EXPECT_LE(m.get_bits_count(), 256);
+  EXPECT_LE(mod.get_barrett_mu().get_bits_count(), 320);
+  bn_to_limbs(m, r.m_limbs, 4);
+  bn_to_limbs(mod.get_barrett_mu(), r.mu_limbs, 5);
+  return r;
+}
+
+// Odd moduli with exactly four significant limbs: curve fields and orders, both ends of the
+// four-limb range (where the Barrett quotient estimate is least tight), and random sizes in between.
+std::vector<bn_t> raw256_moduli() {
+  std::vector<bn_t> moduli = {
+      bn_t::from_hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F"),  // secp256k1 p
+      bn_t::from_hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141"),  // secp256k1 n
+      bn_t::from_hex("FFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF"),  // P-256 p
+      bn_t::from_hex("FFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551"),  // P-256 n
+      bn_t::from_hex("7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFED"),  // ed25519 p
+      bn_t::from_hex("1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3ED"),  // ed25519 l
+      bn_t::from_hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"),  // 2^256 - 1
+      bn_t::from_hex("1000000000000000000000000000000000000000000000001"),                 // 2^192 + 1
+      bn_t::from_hex("1FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF"),                 // 2^193 - 1
+  };
+  for (int bits : {193, 200, 224, 255, 256}) {
+    for (int i = 0; i < 4; i++) {
+      bn_t m = bn_t::rand_bitlen(bits, /*top_bit_set=*/true);
+      if (!m.is_odd()) m += 1;
+      moduli.push_back(m);
+    }
   }
+  return moduli;
+}
 
-  const bn_t bit_pattern_bn = (bn_t(1) << 130) + (bn_t(1) << 63) + 1;
-  const bn256_t bit_pattern(bit_pattern_bn);
-  EXPECT_EQ(bit_pattern.get_bit(0), 1);
-  EXPECT_EQ(bit_pattern.get_bit(63), 1);
-  EXPECT_EQ(bit_pattern.get_bit(64), 0);
-  EXPECT_EQ(bit_pattern.get_bit(130), 1);
-  EXPECT_EQ(bit_pattern.get_bit(255), 0);
-  EXPECT_EQ(bit_pattern.get_bit(256), 0);
+void expect_reduce_matches_reference(const raw256_modulus_t& mod, const bn_t& x) {
+  ASSERT_LE(x.get_bits_count(), 512);
+  uint64_t x_limbs[8];
+  bn_to_limbs(x, x_limbs, 8);
+  const bn_t expected = reference_mod(x, mod.m);
 
-  const mod_t& q = curve_secp256k1.order();
-  MODULO(q) {
-    bn256_t x = bn_t(17);
-    const bn256_t y = bn_t(5);
+  // The reduction may use `x` as scratch space.
+  uint64_t r[4];
+  barrett_reduce_raw256(r, x_limbs, mod.m_limbs, mod.mu_limbs);
+  EXPECT_EQ(limbs4_to_bn(r), expected) << "m=" << mod.m.to_hex() << " x=" << x.to_hex();
+}
 
-    x += y;
-    EXPECT_EQ(bn_t(x), bn_t(17) + bn_t(5));
-    x -= y;
-    EXPECT_EQ(bn_t(x), bn_t(17));
-    x *= y;
-    EXPECT_EQ(bn_t(x), bn_t(17) * bn_t(5));
-    x /= y;
-    EXPECT_EQ(bn_t(x), bn_t(17));
-    EXPECT_EQ(bn_t(bn256_t(17) / y), bn_t(17) / bn_t(5));
+TEST(BigNumber256, BarrettReduceRaw256MatchesReference) {
+  const bn_t two_512 = bn_t(1) << 512;
+  for (const bn_t& m : raw256_moduli()) {
+    SCOPED_TRACE(m.to_hex());
+    const raw256_modulus_t mod = make_raw256_modulus(m);
+    const bn_t m_minus_1 = m - 1;
+
+    // Edge inputs: zero, values around multiples of m, the largest square of a reduced value, and the
+    // largest 512-bit input (well above m^2 for the smaller moduli).
+    for (const bn_t& x : {bn_t(0), bn_t(1), m_minus_1, m, m + 1, m * 2 - 1, m * m_minus_1, m_minus_1 * m_minus_1,
+                          m * m - 1, (bn_t(1) << 256) - 1, two_512 - 1, two_512 - m}) {
+      expect_reduce_matches_reference(mod, x);
+    }
+    for (int i = 0; i < 200; i++) {
+      expect_reduce_matches_reference(mod, bn_t::rand_bitlen(512));
+      expect_reduce_matches_reference(mod, bn_t::rand(m) * bn_t::rand(m));
+    }
   }
 }
 
-TEST(BigNumber256, RawAccumulatorsAndSumsMatchReference) {
-  const mod_t& q = curve_secp256k1.order();
-  const bn256_t a = bn_t(3);
-  const bn256_t b = bn_t(5);
-  const bn256_t c = bn_t(7);
-  const bn_t q_minus_2 = q.value() - 2;
-  const std::vector<bn256_t> values = {bn256_t(1), bn256_t(q_minus_2), bn256_t(9)};
+TEST(BigNumber256, MulModRaw256MatchesReference) {
+  for (const bn_t& m : raw256_moduli()) {
+    SCOPED_TRACE(m.to_hex());
+    const raw256_modulus_t mod = make_raw256_modulus(m);
 
-  MODULO(q) {
-    uint64_t acc[8] = {0};
-    bn256_t::add_no_reduce(acc, a);
-    bn256_t::mul_add_no_reduce(acc, b, c);
-    EXPECT_EQ(bn_t(bn256_t::reduce(acc)), bn_t(3) + bn_t(5) * bn_t(7));
+    std::vector<std::pair<bn_t, bn_t>> operands = {
+        {bn_t(0), m - 1}, {bn_t(1), m - 1}, {m - 1, m - 1}, {m - 2, m - 1}, {(m - 1) >> 1, bn_t(2)}};
+    for (int i = 0; i < 200; i++) operands.emplace_back(bn_t::rand(m), bn_t::rand(m));
 
-    EXPECT_EQ(bn_t(SUM_MOD(values, q)), bn_t(1) + q_minus_2 + bn_t(9));
-    EXPECT_EQ(SUM(values), SUM_MOD(values, q));
+    for (const auto& [a, b] : operands) {
+      uint64_t a_limbs[4], b_limbs[4];
+      bn_to_limbs(a, a_limbs, 4);
+      bn_to_limbs(b, b_limbs, 4);
 
-    const std::vector<bn256_t> empty;
-    EXPECT_EQ(SUM_MOD(empty, q), bn256_t(0));
+      const bn_t expected = reference_mod(a * b, m);
+      uint64_t r[4];
+      mul_mod_raw256(r, a_limbs, b_limbs, mod.m_limbs, mod.mu_limbs);
+      EXPECT_EQ(limbs4_to_bn(r), expected) << "a=" << a.to_hex() << " b=" << b.to_hex();
+    }
   }
 }
 
-TEST(BigNumber256, ConvertRejectsTruncatedInput) {
-  const bn256_t value = bn256_t::rand(curve_secp256k1.order());
-  buf_t serialized = coinbase::convert(value);
-  serialized.resize(31);
+// End to end through mod_t, whose multiplication and reduction take the raw256 path for these moduli.
+TEST(BigNumber256, ModTFourLimbFastPathMatchesReference) {
+  for (const bn_t& m : raw256_moduli()) {
+    SCOPED_TRACE(m.to_hex());
+    const mod_t mod(m);
+    for (int i = 0; i < 50; i++) {
+      const bn_t a = bn_t::rand(m);
+      const bn_t b = bn_t::rand(m);
+      bn_t product;
+      MODULO(mod) product = a * b;
+      EXPECT_EQ(product, reference_mod(a * b, m));
 
-  bn256_t decoded;
-  EXPECT_ER(coinbase::convert(decoded, serialized));
+      const bn_t wide = bn_t::rand_bitlen(512);
+      EXPECT_EQ(mod.mod(wide), reference_mod(wide, m));
+    }
+  }
 }
 
 }  // namespace

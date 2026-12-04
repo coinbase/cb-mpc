@@ -36,19 +36,19 @@ TEST_F(Lagrange, Basis) {
 
   lagrange_basis(x, pids, 3, q, numerator, denominator);
   EXPECT_EQ(numerator, 1 * 4 * 5 * 7);
-  EXPECT_EQ(denominator, q.mod((-2) * 1 * 2 * 4));
+  EXPECT_EQ(denominator, q.from_small_int((-2) * 1 * 2 * 4));
 
   lagrange_basis(x, pids, 4, q, numerator, denominator);
   EXPECT_EQ(numerator, 1 * 3 * 5 * 7);
-  EXPECT_EQ(denominator, q.mod((-3) * (-1) * 1 * 3));
+  EXPECT_EQ(denominator, q.from_small_int((-3) * (-1) * 1 * 3));
 
   lagrange_basis(x, pids, 5, q, numerator, denominator);
   EXPECT_EQ(numerator, 1 * 3 * 4 * 7);
-  EXPECT_EQ(denominator, q.mod((-4) * (-2) * (-1) * 2));
+  EXPECT_EQ(denominator, q.from_small_int((-4) * (-2) * (-1) * 2));
 
   lagrange_basis(x, pids, 7, q, numerator, denominator);
   EXPECT_EQ(numerator, 1 * 3 * 4 * 5);
-  EXPECT_EQ(denominator, q.mod((-6) * (-4) * (-3) * (-2)));
+  EXPECT_EQ(denominator, q.from_small_int((-6) * (-4) * (-3) * (-2)));
 
   EXPECT_CB_ASSERT(lagrange_basis(x, {-1, 3, 4, 5, 7}, 0, q, numerator, denominator), "pids must be positive");
 }
@@ -132,7 +132,7 @@ TEST_F(Lagrange, SmallPublicScalarHornerMatchesGenericEvaluation) {
 
     for (int value : values) {
       SCOPED_TRACE(std::string(test_curve.get_name()) + " x=" + std::to_string(value));
-      const bn_t reduced = order.mod(value);
+      const bn_t reduced = order.from_small_int(value);
       EXPECT_EQ(horner_poly_small_vartime(coefficients, value), horner_poly(coefficients, reduced));
     }
 
@@ -141,25 +141,6 @@ TEST_F(Lagrange, SmallPublicScalarHornerMatchesGenericEvaluation) {
   }
 
   EXPECT_CB_ASSERT(horner_poly_small_vartime({}, 1), "");
-}
-
-TEST_F(Lagrange, Bn256HornerMatchesBigNumberHorner) {
-  for (const ecurve_t& test_curve : {curve_p256, curve_secp256k1, curve_ed25519}) {
-    const mod_t& order = test_curve.order();
-    for (int size : {1, 2, 3, 16, 64}) {
-      std::vector<bn_t> coefficients(size);
-      std::vector<bn256_t> coefficients256(size);
-      for (int i = 0; i < size; i++) {
-        coefficients[i] = bn_t::rand(order);
-        coefficients256[i] = coefficients[i];
-      }
-
-      for (const bn_t& x : {bn_t(0), bn_t(1), order.value() - 1}) {
-        const bn256_t x256(x);
-        EXPECT_EQ(static_cast<bn_t>(horner_poly(order, coefficients256, x256)), horner_poly(order, coefficients, x));
-      }
-    }
-  }
 }
 
 TEST_F(Lagrange, PartialInterpolateExponent) {

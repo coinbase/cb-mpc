@@ -20,31 +20,23 @@ fi
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-16.0}"
 
 cd /tmp
-curl -L https://github.com/openssl/openssl/releases/download/openssl-3.6.4/openssl-3.6.4.tar.gz --output openssl-3.6.4.tar.gz
-expectedHash='9bffaa1ad1e07b354c21bd3324ec02fa15579f45a7d0494b3e74bc449b7333ef'
-fileHash=$(sha256sum openssl-3.6.4.tar.gz | cut -d " " -f 1 )
-
-if [ $expectedHash != $fileHash ]
-then
-  echo 'ERROR: SHA256 DOES NOT MATCH!'
-  echo 'expected: ' $expectedHash
-  echo 'file:     ' $fileHash
-  exit 1
-fi
+curl -fsSL --proto '=https' --tlsv1.2 --output openssl-4.0.3.tar.gz \
+  https://github.com/openssl/openssl/releases/download/openssl-4.0.3/openssl-4.0.3.tar.gz
+echo '325b5c806167c13b40b1ffeadfe0248197c00eccc4cf123ec1e28d2d2fd216d9  openssl-4.0.3.tar.gz' | shasum -a 256 -c - || { echo 'ERROR: SHA256 DOES NOT MATCH!'; exit 1; }
 
 
-tar -xzf openssl-3.6.4.tar.gz
-cd openssl-3.6.4
+tar -xzf openssl-4.0.3.tar.gz
+cd openssl-4.0.3
 sed -i -e 's/^static//' crypto/ec/curve25519.c
 
 
 ./Configure -g3 -static -DOPENSSL_THREADS no-shared \
-  no-afalgeng no-apps no-aria no-autoload-config no-bf no-camellia no-cast no-chacha no-cmac no-cms no-crypto-mdebug \
-  no-comp no-cmp no-ct no-des no-dh no-dgram no-dsa no-dso no-dtls no-dynamic-engine no-ec2m no-egd no-engine no-external-tests \
-  no-gost no-http no-idea no-mdc2 no-md2 no-md4 no-module no-nextprotoneg no-ocb no-ocsp no-psk no-padlockeng no-poly1305 \
+  no-apps no-aria no-autoload-config no-bf no-camellia no-cast no-chacha no-cmac no-cms no-crypto-mdebug \
+  no-comp no-cmp no-ct no-des no-dh no-dgram no-dsa no-dso no-dtls no-ec2m no-egd no-external-tests \
+  no-gost no-http no-idea no-mdc2 no-md2 no-md4 no-module no-nextprotoneg no-ocb no-ocsp no-psk no-poly1305 \
   no-quic no-rc2 no-rc4 no-rc5 no-rfc3779 no-scrypt no-sctp no-seed no-siphash no-sm2 no-sm3 no-sm4 no-sock no-srtp no-srp \
-  no-ssl-trace no-ssl3 no-stdio no-tests no-tls no-ts no-unit-test no-uplink no-whirlpool no-zlib \
-  --prefix="${CBMPC_OPENSSL_ROOT:-/usr/local/opt/openssl@3.6.4}" darwin64-x86_64-cc
+  no-ssl-trace no-stdio no-tests no-tls no-ts no-unit-test no-uplink no-whirlpool no-zlib \
+  --prefix="${CBMPC_OPENSSL_ROOT:-/usr/local/opt/openssl@4.0.3}" darwin64-x86_64-cc
 
 make -j
 make install_sw

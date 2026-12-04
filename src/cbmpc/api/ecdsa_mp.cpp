@@ -7,6 +7,8 @@
 #include <cbmpc/api/ecdsa_mp.h>
 #include <cbmpc/internal/core/convert.h>
 #include <cbmpc/internal/protocol/ecdsa_mp.h>
+#include <cbmpc/internal/protocol/ecdsa_mp_cb_dkls.h>
+#include <cbmpc/internal/protocol/ecdsa_mp_hlnr.h>
 
 #include "access_structure_util.h"
 #include "curve_util.h"
@@ -20,6 +22,7 @@ namespace {
 constexpr uint32_t key_blob_version_v1 = 1;
 constexpr uint32_t ac_key_blob_version_v1 = 2;
 
+using coinbase::api::detail::memory_ranges_overlap;
 using coinbase::api::detail::to_internal_curve;
 using coinbase::api::detail::to_internal_job;
 using coinbase::api::detail::validate_job_mp;
@@ -309,6 +312,8 @@ error_t dkg_additive(const job_mp_t& job, curve_id curve, buf_t& key_blob, buf_t
 
 error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_structure_t& access_structure,
                const std::vector<std::string_view>& quorum_party_names, buf_t& key_blob) {
+  sid.free();
+  key_blob.free();
   error_t rv = validate_job_mp(job);
   if (rv) return rv;
 
@@ -323,11 +328,12 @@ error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_str
   coinbase::mpc::party_set_t quorum_party_set;
   rv = coinbase::api::detail::to_internal_party_set(job.party_names, quorum_party_names, quorum_party_set);
   if (rv) return rv;
+  rv = coinbase::api::detail::validate_access_structure_quorum(ac, quorum_party_names);
+  if (rv) return rv;
 
   coinbase::mpc::job_mp_t mpc_job = to_internal_job(job);
 
   coinbase::mpc::ecdsampc::key_t key;
-  key_blob.free();
 
   rv = coinbase::mpc::ecdsampc::dkg_ac(mpc_job, icurve, sid, ac, quorum_party_set, key);
   if (rv) return rv;
@@ -336,6 +342,8 @@ error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_str
 }
 
 error_t refresh_additive(const job_mp_t& job, buf_t& sid, mem_t key_blob, buf_t& new_key_blob) {
+  // In-place refresh (new_key_blob aliases key_blob) must keep the old share on failure.
+  if (!memory_ranges_overlap(key_blob, new_key_blob)) new_key_blob.free();
   error_t rv = validate_job_mp(job);
   if (rv) return rv;
   if (rv = coinbase::api::detail::validate_mem_arg_max_size(key_blob, "key_blob",
@@ -349,15 +357,23 @@ error_t refresh_additive(const job_mp_t& job, buf_t& sid, mem_t key_blob, buf_t&
   coinbase::mpc::job_mp_t mpc_job = to_internal_job(job);
 
   coinbase::mpc::ecdsampc::key_t new_key;
-  new_key_blob.free();
   rv = coinbase::mpc::ecdsampc::refresh(mpc_job, sid, key, new_key);
   if (rv) return rv;
 
-  return serialize_key_blob(job, new_key, new_key_blob);
+  buf_t out;
+  rv = serialize_key_blob(job, new_key, out);
+  if (rv) return rv;
+  new_key_blob = std::move(out);
+  return SUCCESS;
 }
 
 error_t refresh_ac(const job_mp_t& job, buf_t& sid, mem_t key_blob, const access_structure_t& access_structure,
                    const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob) {
+  if (memory_ranges_overlap(key_blob, sid))
+    return coinbase::error(E_BADARG, "refresh_ac key_blob and sid must not overlap");
+  // In-place refresh (new_key_blob aliases key_blob) must keep the old share on failure.
+  if (!memory_ranges_overlap(key_blob, new_key_blob)) new_key_blob.free();
+  sid.free();
   error_t rv = validate_job_mp(job);
   if (rv) return rv;
   if (rv = coinbase::api::detail::validate_mem_arg_max_size(key_blob, "key_blob",
@@ -375,29 +391,101 @@ error_t refresh_ac(const job_mp_t& job, buf_t& sid, mem_t key_blob, const access
   coinbase::mpc::party_set_t quorum_party_set;
   rv = coinbase::api::detail::to_internal_party_set(job.party_names, quorum_party_names, quorum_party_set);
   if (rv) return rv;
+  rv = coinbase::api::detail::validate_access_structure_quorum(ac, quorum_party_names);
+  if (rv) return rv;
 
   coinbase::mpc::job_mp_t mpc_job = to_internal_job(job);
 
   coinbase::mpc::ecdsampc::key_t new_key;
-  new_key_blob.free();
   rv = coinbase::mpc::ecdsampc::refresh_ac(mpc_job, key.curve, sid, ac, quorum_party_set, key, new_key);
   if (rv) return rv;
 
-  return serialize_ac_key_blob(job, new_key, new_key_blob);
+  buf_t out;
+  rv = serialize_ac_key_blob(job, new_key, out);
+  if (rv) return rv;
+  new_key_blob = std::move(out);
+  return SUCCESS;
 }
 
-error_t sign_ac(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t& access_structure, mem_t msg,
-                party_idx_t sig_receiver, buf_t& sig_der) {
-  sig_der.free();
+error_t change_ac(const job_mp_t& job, curve_id curve, buf_t& sid, mem_t old_key_blob,
+                  const access_structure_t& old_access_structure, const access_structure_t& new_access_structure,
+                  const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob) {
+  if (&sid == &new_key_blob || memory_ranges_overlap(old_key_blob, sid) ||
+      memory_ranges_overlap(old_key_blob, new_key_blob))
+    return coinbase::error(E_BADARG, "change_ac input and output buffers must not overlap");
+  sid.free();
+
   error_t rv = validate_job_mp(job);
   if (rv) return rv;
+  if (curve == curve_id::ed25519) return coinbase::error(E_BADARG, "unsupported curve");
+  const auto icurve = to_internal_curve(curve);
+  if (!icurve.valid()) return coinbase::error(E_BADARG, "unsupported curve");
+
+  coinbase::crypto::ss::ac_owned_t old_ac;
+  rv = coinbase::api::detail::to_internal_access_structure(old_access_structure, icurve, old_ac);
+  if (rv) return rv;
+  coinbase::crypto::ss::ac_owned_t new_ac;
+  rv = coinbase::api::detail::to_internal_access_structure(new_access_structure, icurve, new_ac);
+  if (rv) return rv;
+
+  coinbase::mpc::party_set_t quorum_party_set;
+  rv = coinbase::api::detail::to_internal_party_set(job.party_names, quorum_party_names, quorum_party_set);
+  if (rv) return rv;
+  rv = coinbase::api::detail::validate_access_structure_quorum(old_ac, quorum_party_names);
+  if (rv) return rv;
+
+  const auto old_leaf_names = old_ac.list_leaf_names();
+  const auto new_leaf_names = new_ac.list_leaf_names();
+  std::set<std::string> expected_callers = new_leaf_names;
+  for (const auto& name : quorum_party_names) expected_callers.insert(std::string(name));
+  std::set<std::string> callers;
+  for (const auto& name : job.party_names) callers.insert(std::string(name));
+  if (callers != expected_callers)
+    return coinbase::error(E_BADARG, "job.party_names must equal the active quorum union the new leaves");
+
+  const std::string self_name(job.party_names[static_cast<size_t>(job.self)]);
+  const bool is_old_leaf = old_leaf_names.count(self_name) != 0;
+  const bool is_new_leaf = new_leaf_names.count(self_name) != 0;
+
+  coinbase::mpc::ecdsampc::key_t old_key;
+  if (is_old_leaf) {
+    rv = coinbase::api::detail::validate_mem_arg_max_size(old_key_blob, "old_key_blob",
+                                                          coinbase::api::detail::MAX_OPAQUE_BLOB_SIZE);
+    if (rv) return rv;
+    rv = deserialize_ac_key_blob(old_key_blob, old_key);
+    if (rv) return rv;
+    if (old_key.party_name != self_name) return coinbase::error(E_BADARG, "job.self mismatch old_key_blob");
+    if (old_key.curve != icurve) return coinbase::error(E_BADARG, "old_key_blob curve mismatch");
+    if (old_key.Qis.size() != old_leaf_names.size())
+      return coinbase::error(E_BADARG, "old_key_blob party set mismatch");
+    for (const auto& name : old_leaf_names) {
+      if (!old_key.Qis.count(name)) return coinbase::error(E_BADARG, "old_key_blob party set mismatch");
+    }
+  } else if (old_key_blob.data || old_key_blob.size != 0) {
+    return coinbase::error(E_BADARG, "new-only party must not provide old_key_blob");
+  }
+
+  coinbase::mpc::job_mp_t mpc_job = to_internal_job(job);
+  coinbase::mpc::ecdsampc::key_t new_key;
+  new_key_blob.free();
+  rv = coinbase::mpc::eckey::key_share_mp_t::change_ac_threshold(mpc_job, old_ac, new_ac, quorum_party_set, old_key,
+                                                                 new_key, sid);
+  if (rv) return rv;
+  if (!is_new_leaf) return SUCCESS;
+
+  std::vector<std::string_view> new_party_names;
+  new_party_names.reserve(new_leaf_names.size());
+  for (const auto& name : new_leaf_names) new_party_names.emplace_back(name);
+  return serialize_key_blob_for_party_names(new_party_names, self_name, new_key, ac_key_blob_version_v1, new_key_blob);
+}
+
+static error_t derive_additive_key_from_ac(const job_mp_t& job, mem_t ac_key_blob,
+                                           const access_structure_t& access_structure,
+                                           coinbase::mpc::ecdsampc::key_t& additive_key) {
+  error_t rv = UNINITIALIZED_ERROR;
   if (rv = coinbase::api::detail::validate_mem_arg_max_size(ac_key_blob, "ac_key_blob",
                                                             coinbase::api::detail::MAX_OPAQUE_BLOB_SIZE))
     return rv;
-  if (rv = coinbase::api::detail::validate_mem_arg_max_size(msg, "msg", coinbase::api::detail::MAX_MESSAGE_DIGEST_SIZE))
-    return rv;
-  if (sig_receiver < 0 || static_cast<size_t>(sig_receiver) >= job.party_names.size())
-    return coinbase::error(E_BADARG, "invalid sig_receiver");
 
   coinbase::mpc::ecdsampc::key_t ac_key;
   rv = deserialize_ac_key_blob(ac_key_blob, ac_key);
@@ -426,15 +514,55 @@ error_t sign_ac(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t
   std::set<coinbase::crypto::pname_t> quorum_names;
   for (const auto& name : job.party_names) quorum_names.insert(std::string(name));
 
+  return ac_key.to_additive_share(ac, quorum_names, additive_key);
+}
+
+static error_t sign_additive_key_using_protocol(coinbase::mpc::job_mp_t& mpc_job, coinbase::mpc::ecdsampc::key_t& key,
+                                                mem_t msg, party_idx_t sig_receiver, signing_protocol protocol,
+                                                buf_t& sig_der) {
+  sig_der.free();
+  switch (protocol) {
+    case signing_protocol::cb_dkls: {
+      buf_t sid;
+      return coinbase::mpc::ecdsampc::sign_cb_dkls(mpc_job, key, sid, msg, sig_receiver, sig_der);
+    }
+    case signing_protocol::hlnr:
+      return coinbase::mpc::ecdsampc::sign_hlnr(mpc_job, key, msg, sig_receiver, sig_der);
+    default:
+      return coinbase::error(E_BADARG, "unsupported signing protocol");
+  }
+}
+
+error_t sign_ac(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t& access_structure, mem_t msg,
+                party_idx_t sig_receiver, buf_t& sig_der) {
+  return sign_ac_using_protocol(job, ac_key_blob, access_structure, msg, sig_receiver, signing_protocol::cb_dkls,
+                                sig_der);
+}
+
+error_t sign_ac_using_protocol(const job_mp_t& job, mem_t ac_key_blob, const access_structure_t& access_structure,
+                               mem_t msg, party_idx_t sig_receiver, signing_protocol protocol, buf_t& sig_der) {
+  sig_der.free();
+  error_t rv = validate_job_mp(job);
+  if (rv) return rv;
+  if (rv = coinbase::api::detail::validate_mem_arg_max_size(msg, "msg", coinbase::api::detail::MAX_MESSAGE_DIGEST_SIZE))
+    return rv;
+  if (sig_receiver < 0 || static_cast<size_t>(sig_receiver) >= job.party_names.size())
+    return coinbase::error(E_BADARG, "invalid sig_receiver");
+
   coinbase::mpc::ecdsampc::key_t additive_key;
-  rv = ac_key.to_additive_share(ac, quorum_names, additive_key);
+  rv = derive_additive_key_from_ac(job, ac_key_blob, access_structure, additive_key);
   if (rv) return rv;
 
   coinbase::mpc::job_mp_t mpc_job = to_internal_job(job);
-  return coinbase::mpc::ecdsampc::sign(mpc_job, additive_key, msg, sig_receiver, sig_der);
+  return sign_additive_key_using_protocol(mpc_job, additive_key, msg, sig_receiver, protocol, sig_der);
 }
 
 error_t sign_additive(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_t sig_receiver, buf_t& sig_der) {
+  return sign_additive_using_protocol(job, key_blob, msg, sig_receiver, signing_protocol::cb_dkls, sig_der);
+}
+
+error_t sign_additive_using_protocol(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_t sig_receiver,
+                                     signing_protocol protocol, buf_t& sig_der) {
   sig_der.free();
   error_t rv = validate_job_mp(job);
   if (rv) return rv;
@@ -451,7 +579,7 @@ error_t sign_additive(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_
   if (rv) return rv;
 
   coinbase::mpc::job_mp_t mpc_job = to_internal_job(job);
-  return coinbase::mpc::ecdsampc::sign(mpc_job, key, msg, sig_receiver, sig_der);
+  return sign_additive_key_using_protocol(mpc_job, key, msg, sig_receiver, protocol, sig_der);
 }
 
 error_t get_public_key_compressed(mem_t key_blob, buf_t& pub_key) {

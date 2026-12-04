@@ -4,7 +4,9 @@
 #include <cbmpc/c_api/pve_batch_ac.h>
 #include <cbmpc/core/buf.h>
 #include <cbmpc/core/error.h>
+#include <cbmpc/internal/core/convert.h>
 
+#include "../api/curve_util.h"
 #include "access_structure_adapter.h"
 #include "pve_internal.h"
 #include "util.h"
@@ -20,6 +22,7 @@ static cbmpc_error_t validate_leaf_key_mapping(const char* const* leaf_names, co
                                                coinbase::api::pve::leaf_keys_t& out) {
   out.clear();
   if (leaf_count < 0) return E_BADARG;
+  if (leaf_count > CBMPC_ACCESS_STRUCTURE_MAX_NODES) return E_RANGE;
   if (leaf_count == 0) return CBMPC_SUCCESS;
   if (!leaf_names || !leaf_keys) return E_BADARG;
 
@@ -40,6 +43,7 @@ static cbmpc_error_t validate_leaf_share_mapping(const char* const* leaf_names, 
                                                  int leaf_count, coinbase::api::pve::leaf_shares_t& out) {
   out.clear();
   if (leaf_count < 0) return E_BADARG;
+  if (leaf_count > CBMPC_ACCESS_STRUCTURE_MAX_NODES) return E_RANGE;
   if (leaf_count == 0) return CBMPC_SUCCESS;
   if (!leaf_names || !leaf_shares) return E_BADARG;
 
@@ -71,13 +75,16 @@ cbmpc_error_t cbmpc_pve_ac_encrypt(const cbmpc_pve_base_pke_t* base_pke, cbmpc_c
     const auto vl = validate_cmem(label);
     if (vl) return vl;
 
-    std::vector<coinbase::mem_t> xs_cpp;
-    const auto vxs = view_cmems(xs, xs_cpp);
-    if (vxs) return vxs;
-
     coinbase::api::curve_id curve_cpp;
     const auto cconv = to_cpp_curve(curve, curve_cpp);
     if (cconv) return cconv;
+    const auto icurve = coinbase::api::detail::to_internal_curve(curve_cpp);
+    if (!icurve.valid()) return E_BADARG;
+
+    std::vector<coinbase::mem_t> xs_cpp;
+    const auto vxs =
+        view_cmems(xs, xs_cpp, coinbase::converter_t::MAX_CONTAINER_ELEMENTS, icurve.order().get_bin_size());
+    if (vxs) return vxs;
 
     coinbase::api::access_structure_t ac_cpp;
     const auto aconv = coinbase::capi::detail::to_cpp_access_structure(ac, ac_cpp);
@@ -117,13 +124,16 @@ cbmpc_error_t cbmpc_pve_ac_verify(const cbmpc_pve_base_pke_t* base_pke, cbmpc_cu
     const auto vl = validate_cmem(label);
     if (vl) return vl;
 
-    std::vector<coinbase::mem_t> qs_cpp;
-    const auto vqs = view_cmems(Qs_compressed, qs_cpp);
-    if (vqs) return vqs;
-
     coinbase::api::curve_id curve_cpp;
     const auto cconv = to_cpp_curve(curve, curve_cpp);
     if (cconv) return cconv;
+    const auto icurve = coinbase::api::detail::to_internal_curve(curve_cpp);
+    if (!icurve.valid()) return E_BADARG;
+
+    std::vector<coinbase::mem_t> qs_cpp;
+    const auto vqs = view_cmems(Qs_compressed, qs_cpp, coinbase::converter_t::MAX_CONTAINER_ELEMENTS,
+                                icurve.compressed_point_bin_size());
+    if (vqs) return vqs;
 
     coinbase::api::access_structure_t ac_cpp;
     const auto aconv = coinbase::capi::detail::to_cpp_access_structure(ac, ac_cpp);

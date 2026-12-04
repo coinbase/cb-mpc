@@ -32,7 +32,7 @@ unknown_order_pedersen_params_t unknown_order_pedersen_params_t::generate() {
   auto half_bitlen = paillier_t::bit_size / 2;
   bn_t p = bn_t::generate_prime(half_bitlen, true);
   bn_t q = bn_t::generate_prime(half_bitlen, true);
-  const mod_t& N = mod_t(p * q, /* multiplicative_dense */ true);
+  const mod_t& N = mod_t(p * q);
 
   bn_t h_tag = bn_t::rand(N);
   bn_t h;

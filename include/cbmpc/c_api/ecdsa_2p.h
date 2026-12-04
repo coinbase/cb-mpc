@@ -57,6 +57,8 @@ cbmpc_error_t cbmpc_ecdsa_2p_get_public_key_compressed(cmem_t key_blob, cmem_t* 
 // Get this party's share public point (Qi) from a key blob, returning SEC1
 // compressed point encoding.
 //
+// Requires a full key blob; a scalar-detached blob is rejected.
+//
 // Ownership: same as `cbmpc_ecdsa_2p_get_public_key_compressed`.
 cbmpc_error_t cbmpc_ecdsa_2p_get_public_share_compressed(cmem_t key_blob, cmem_t* out_public_share);
 
@@ -70,6 +72,10 @@ cbmpc_error_t cbmpc_ecdsa_2p_get_public_share_compressed(cmem_t key_blob, cmem_t
 //   Paillier private key and `c_key`, whose decryption recovers the private scalar.
 //   Protect it exactly like the full P1 key blob.
 // - For PVE backup limitations, see SECURE_USAGE.md#ecdsa-2p-p1-backup-limitations.
+// - The scalar-detached blob is accepted only by `cbmpc_ecdsa_2p_attach_private_scalar`.
+//   Every other key-blob API, including `cbmpc_ecdsa_2p_get_public_key_compressed` and
+//   `cbmpc_ecdsa_2p_get_public_share_compressed`, rejects it. Read the public key and
+//   this party's public share from the full key blob before detaching.
 //
 // Ownership:
 // - On success, `out_scalar_detached_key_blob->data` and `out_private_scalar->data` are

@@ -9,6 +9,8 @@
 #include <cbmpc/internal/crypto/base_ecc.h>
 #include <cbmpc/internal/crypto/base_rsa.h>
 
+#include "pve_test_keys.h"
+
 namespace {
 
 using coinbase::buf_t;
@@ -75,56 +77,8 @@ static void expect_eq(cmem_t a, cmem_t b) {
   }
 }
 
-// Mirror of the cbmpc base-PKE key blob format used by `cbmpc_pve_generate_base_pke_*`.
-// Test-only plumbing to build HSM stubs using software keys.
-constexpr uint32_t base_pke_key_blob_version_v1 = 1;
-enum class base_pke_key_type_v1 : uint32_t {
-  rsa_oaep_2048 = 1,
-  ecies_p256 = 2,
-};
-
-struct base_pke_dk_blob_v1_t {
-  uint32_t version = base_pke_key_blob_version_v1;
-  uint32_t key_type = static_cast<uint32_t>(base_pke_key_type_v1::rsa_oaep_2048);
-
-  coinbase::crypto::rsa_prv_key_t rsa_dk;
-  coinbase::crypto::ecc_prv_key_t ecies_dk;
-
-  void convert(coinbase::converter_t& c) {
-    c.convert(version, key_type);
-    switch (static_cast<base_pke_key_type_v1>(key_type)) {
-      case base_pke_key_type_v1::rsa_oaep_2048:
-        c.convert(rsa_dk);
-        return;
-      case base_pke_key_type_v1::ecies_p256:
-        c.convert(ecies_dk);
-        return;
-      default:
-        c.set_error();
-        return;
-    }
-  }
-};
-
-static cbmpc_error_t parse_rsa_prv_from_dk_blob(cmem_t dk_blob, coinbase::crypto::rsa_prv_key_t& out_sk) {
-  base_pke_dk_blob_v1_t blob;
-  const coinbase::error_t rv = coinbase::convert(blob, mem_t(dk_blob.data, dk_blob.size));
-  if (rv) return rv;
-  if (blob.version != base_pke_key_blob_version_v1) return E_FORMAT;
-  if (static_cast<base_pke_key_type_v1>(blob.key_type) != base_pke_key_type_v1::rsa_oaep_2048) return E_BADARG;
-  out_sk = blob.rsa_dk;
-  return CBMPC_SUCCESS;
-}
-
-static cbmpc_error_t parse_ecies_prv_from_dk_blob(cmem_t dk_blob, coinbase::crypto::ecc_prv_key_t& out_sk) {
-  base_pke_dk_blob_v1_t blob;
-  const coinbase::error_t rv = coinbase::convert(blob, mem_t(dk_blob.data, dk_blob.size));
-  if (rv) return rv;
-  if (blob.version != base_pke_key_blob_version_v1) return E_FORMAT;
-  if (static_cast<base_pke_key_type_v1>(blob.key_type) != base_pke_key_type_v1::ecies_p256) return E_BADARG;
-  out_sk = blob.ecies_dk;
-  return CBMPC_SUCCESS;
-}
+using coinbase::testutils::pve::parse_ecies_prv_from_dk_blob;
+using coinbase::testutils::pve::parse_rsa_prv_from_dk_blob;
 
 }  // namespace
 
@@ -285,6 +239,53 @@ TEST(CApiPve, DecryptRsaOaepHsm_UsesCallback) {
   cbmpc_cmem_free(ct);
   cbmpc_cmem_free(dk_blob);
   cbmpc_cmem_free(ek_blob);
+}
+
+TEST(CApiPve, BasePkeRsaEkFromModulusEncryptsForHsmDecrypt) {
+  const cbmpc_curve_id_t curve = CBMPC_CURVE_SECP256K1;
+  const cmem_t label = {reinterpret_cast<uint8_t*>(const_cast<char*>("modulus-label")), 13};
+
+  std::array<uint8_t, 32> x_bytes{};
+  for (int i = 0; i < 32; i++) x_bytes[static_cast<size_t>(i)] = static_cast<uint8_t>(0x66 + i);
+  const cmem_t x = {x_bytes.data(), static_cast<int>(x_bytes.size())};
+
+  cmem_t generated_ek_blob{nullptr, 0};
+  cmem_t dk_blob{nullptr, 0};
+  ASSERT_EQ(cbmpc_pve_generate_base_pke_rsa_keypair(&generated_ek_blob, &dk_blob), CBMPC_SUCCESS);
+
+  coinbase::crypto::rsa_prv_key_t sk;
+  ASSERT_EQ(parse_rsa_prv_from_dk_blob(dk_blob, sk), CBMPC_SUCCESS);
+
+  const buf_t modulus = sk.get_n().to_bin(coinbase::crypto::RSA_KEY_LENGTH / 8);
+  const cmem_t modulus_cmem = {const_cast<uint8_t*>(modulus.data()), modulus.size()};
+  cmem_t ek_from_modulus{nullptr, 0};
+  ASSERT_EQ(cbmpc_pve_base_pke_rsa_ek_from_modulus(modulus_cmem, &ek_from_modulus), CBMPC_SUCCESS);
+
+  cmem_t ct{nullptr, 0};
+  ASSERT_EQ(cbmpc_pve_encrypt(/*base_pke=*/nullptr, curve, ek_from_modulus, label, x, &ct), CBMPC_SUCCESS);
+
+  const buf_t Q_expected_buf = expected_Q(curve, mem_t(x.data, x.size));
+  const cmem_t Q_expected = {const_cast<uint8_t*>(Q_expected_buf.data()), Q_expected_buf.size()};
+  ASSERT_EQ(cbmpc_pve_verify(/*base_pke=*/nullptr, curve, ek_from_modulus, ct, Q_expected, label), CBMPC_SUCCESS);
+
+  cbmpc_pve_rsa_oaep_hsm_decap_t cb;
+  cb.ctx = &sk;
+  cb.decap = rsa_oaep_hsm_decap_cb;
+
+  cmem_t x_out{nullptr, 0};
+  ASSERT_EQ(
+      cbmpc_pve_decrypt_rsa_oaep_hsm(curve,
+                                     /*dk_handle=*/cmem_t{reinterpret_cast<uint8_t*>(const_cast<char*>("hsm")), 3},
+                                     ek_from_modulus, ct, label, &cb, &x_out),
+      CBMPC_SUCCESS);
+  ASSERT_EQ(x_out.size, 32);
+  ASSERT_EQ(std::memcmp(x_out.data, x.data, 32), 0);
+
+  cbmpc_cmem_free(x_out);
+  cbmpc_cmem_free(ct);
+  cbmpc_cmem_free(ek_from_modulus);
+  cbmpc_cmem_free(dk_blob);
+  cbmpc_cmem_free(generated_ek_blob);
 }
 
 static cbmpc_error_t ecies_p256_hsm_ecdh_cb(void* ctx, cmem_t /*dk_handle*/, cmem_t kem_ct, cmem_t* out_dh_x32) {

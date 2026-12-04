@@ -116,6 +116,7 @@ error_t deserialize_key_blob(mem_t in, coinbase::mpc::ecdsa2pc::key_t& key) {
 }  // namespace
 
 error_t dkg(const coinbase::api::job_2p_t& job, curve_id curve, buf_t& key_blob) {
+  key_blob.free();
   if (const error_t rv = validate_job_2p(job)) return rv;
   if (curve == curve_id::ed25519) return coinbase::error(E_BADARG, "unsupported curve");
   auto icurve = to_internal_curve(curve);
@@ -131,6 +132,8 @@ error_t dkg(const coinbase::api::job_2p_t& job, curve_id curve, buf_t& key_blob)
 }
 
 error_t refresh(const coinbase::api::job_2p_t& job, mem_t key_blob, buf_t& new_key_blob) {
+  // In-place refresh (new_key_blob aliases key_blob) must keep the old share on failure.
+  if (!coinbase::api::detail::memory_ranges_overlap(key_blob, new_key_blob)) new_key_blob.free();
   if (const error_t rv = validate_job_2p(job)) return rv;
   if (const error_t rv = coinbase::api::detail::validate_mem_arg_max_size(key_blob, "key_blob",
                                                                           coinbase::api::detail::MAX_OPAQUE_BLOB_SIZE))
@@ -148,7 +151,11 @@ error_t refresh(const coinbase::api::job_2p_t& job, mem_t key_blob, buf_t& new_k
   rv = coinbase::mpc::ecdsa2pc::refresh(mpc_job, key, new_key);
   if (rv) return rv;
 
-  return serialize_key_blob(new_key, new_key_blob);
+  buf_t out;
+  rv = serialize_key_blob(new_key, out);
+  if (rv) return rv;
+  new_key_blob = std::move(out);
+  return SUCCESS;
 }
 
 using internal_sign_fn_t = error_t (*)(coinbase::mpc::job_2p_t&, buf_t& /*sid*/, const coinbase::mpc::ecdsa2pc::key_t&,

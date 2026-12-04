@@ -71,6 +71,31 @@ These low-level functions can be implemented in a variety of ways. For example, 
 
 *Limitations*: at the moment the library does not support more than 64 parties. This can be easily lifted with some code changes in the networking layer.
 
+### Threshold DKG, refresh, and change-access common inputs
+
+The access-structure DKG, refresh, and change-access protocols assume that a trusted coordinator, or an equivalent authenticated configuration service, gives every caller the same common inputs before the protocol starts. The protocols validate local inputs and compare input-consistency hashes within the locally supplied active set, but they do **not** negotiate or establish agreement on that active set.
+
+This requirement applies to the public `dkg_ac`, `refresh_ac`, and `change_ac` APIs, including TDH2 access-structure DKG, and to the corresponding internal threshold EC-DKG APIs.
+
+For each execution, the coordinator must establish and authenticate one immutable configuration containing:
+
+- the protocol operation and curve;
+- the same canonically ordered party roster, including the mapping from party names to protocol indices;
+- the same input and output access structures;
+- the same active set `T`, expressed relative to that roster;
+- the same old public key bundle wherever one is required; and
+- enough execution context for the transport to keep messages from different invocations separate.
+
+Private shares are intentionally party-specific and are not common inputs. Role-specific absence of old key material for a new-only change-access recipient is also expected.
+
+Threshold DKG protocol messages carry fixed-size hashes of the access structures rather than complete trees. Every caller must retain the coordinator-issued trees and compare received digests against those exact local inputs. This encoding is not wire-compatible with versions that transmitted complete trees, so all callers in one execution must run a compatible protocol version.
+
+This is a security precondition, not merely a convenience. `T` determines the Message 1 peers before the protocol receives messages containing `T`. If honest callers use different values, the implementation may block waiting for different peers, leave messages unread, or return success to different callers with divergent keys, shares, or session identifiers. Later transcript checks do not repair an inconsistent initial topology, and a returned protocol-derived `sid` is not evidence that all callers began with the same configuration.
+
+Do not let parties independently infer, default, reorder, or filter `T` or the caller roster. Authenticate the coordinator's configuration, bind it to the intended execution, and reject conflicting or stale coordinator instructions before invoking the MPC API. If the coordinator cannot be trusted to provide consistent authenticated inputs, the application must add an agreement mechanism outside this protocol.
+
+This requirement is compatible with a future protocol architecture in which recipients are truly offline during the interactive dealer rounds. The coordinator can distribute an authenticated configuration manifest out of band; an offline recipient can retain that manifest and use it when validating the downloaded transcript. The recipient would not need to participate in an input-agreement round, but it would need to validate against the same coordinator-issued configuration before accepting an output. The current APIs still require the participants described in their API documentation to call the protocol.
+
 ### Transport lifetime and cancellation
 
 The `job_2p_t` / `job_mp_t` objects store a non-owning reference/pointer to the transport implementation provided by the caller. As a result:
@@ -99,6 +124,22 @@ Important implications:
 - APIs that load a `key_blob`, `keyset_blob`, or access-structure `ac_key_blob` assume the caller obtained it from DKG/refresh or another trusted, integrity-protected import path. Blob parsing performs format and local self-share checks; it is not a general validator for untrusted key material.
 - Prefer encrypting these blobs at rest via envelope encryption: keep the wrapping/encryption key in an HSM/secure enclave or managed KMS (outside the host) and store only AEAD-encrypted blobs on disk. Ensure crash dumps / core dumps and crash reporting cannot exfiltrate plaintext secret material.
 - When providing 'mem_t' inputs to APIs, you need to validate the inputs and ensure validity: `size` must be non-negative, and if `size > 0` then `data` must be non-null. Public (high-level) API wrappers validate these invariants and return `E_BADARG` on violations; lower-level internal mem_t code does not validate values; it is the responsibility of high-level APIs to use these safely.
+
+### PVE input resource limits and RSA key policy
+
+PVE batch and access-structure encryption accept at most 4,096 scalars. Scalar and compressed-point byte limits are derived from the selected curve: for the currently supported curves, scalars are at most 32 bytes and compressed public points are 33 bytes (32 for Ed25519). C and C++ single-value, batch, and access-structure verification all enforce the compressed-point size bound; previously accepted 65-byte uncompressed P-256/secp256k1 point inputs are now rejected. C input marshalling checks the bounds before allocating views; internal access-structure PVE also checks batch counts and byte-size arithmetic. Language bindings must apply equivalent checks **before** allocating or copying native input buffers, not only rely on a later C++ rejection.
+
+C access-structure PVE leaf-key and quorum-share mappings are capped at `CBMPC_ACCESS_STRUCTURE_MAX_NODES` (4,096), before reading their parallel arrays or allocating mapping entries.
+
+These are per-call library limits, not a service-wide denial-of-service defense. Bound request bodies before decoding them, authenticate and authorize requests, and limit concurrency and request rates. A maximum-size valid PVE operation still requires substantial computation and working memory. Rejecting a batch in C++ cannot recover memory already spent receiving or decoding it in the application.
+
+The built-in RSA-OAEP base PKE requires a modulus of exactly 2,048 bits, including keys supplied as serialized public/private blobs. The raw-modulus importer requires an odd 256-byte modulus with the high bit set. Previously accepted out-of-policy blobs (for example, 4,096-bit moduli tagged as RSA-2048) are rejected; applications relying on them need an explicit migration or a separately reviewed custom base-PKE policy. This restriction does not change the general-purpose internal RSA primitive or impose a policy on custom base-PKE callbacks.
+
+### Memory cleansing limitations
+
+`bn_t` cleanses its owned storage on destruction, and selected internal scratch buffers are explicitly cleansed. These measures do not guarantee erasure of all copies or intermediate values. In particular, some temporary buffers used for modular multiplication and reduction are not explicitly cleansed. Registers and compiler-generated spills may also retain secret-derived data after an operation.
+
+This limitation applies even to correct use of the public API: clearing inputs or destroying results does not cleanse all internal intermediates. Applications must protect process memory and prevent disclosure of secret material through core dumps, crash dumps, and crash reporting. Do not assume that completing a protocol or destroying its objects makes all associated secret-derived data unrecoverable.
 
 ### ECDSA-2P P1 backup limitations
 
@@ -165,7 +206,7 @@ Do not log or persist plaintext partial decryptions.
 
 Use fresh randomness and authenticated context when encrypting partial decryptions. See the
 [PVE demo](demo-api/pve/README.md) and
-[PVE specification §6.3.3](docs/spec/publicly-verifiable-encryption-spec.pdf).
+[PVE specification §5.3.3](docs/spec/publicly-verifiable-encryption-spec.pdf).
 
 ### TDH2 partial decryptions
 
@@ -221,13 +262,34 @@ Nevertheless, our implementation of EdDSA is actually just Schnorr over Ed25519 
 
 ### Multiparty ECDSA signing
 
-The protocol that we use for multiparty ECDSA signing uses oblivious transfer for private multiplication. In order to make this efficient, we use OT-extension, meaning that we only need to do 256 base oblivious transfers that require elliptic-curve operations, and the rest use symmetric operations only.
+The default multiparty ECDSA signer is **cb-DKLs**. Existing public entry points (`sign_additive`, `sign_ac`, and their C ABI counterparts) dispatch to cb-DKLs. The legacy HLNR protocol (ECDSA-MPC-Sign-MP) remains available through the explicit `*_using_protocol(..., signing_protocol::hlnr)` / C ABI equivalents.
 
-However, in order to keep things simple in terms of state that needs to be stored, we run the base oblivious transfers from scratch *every time we sign*. This increases both rounds of communication and computational cost (each base oblivious transfer requires 3 elliptic curve multiplications by the receiver and 8 elliptic curve multiplications by the sender).
+**Why "cb-DKLs".** cb-DKLs is Coinbase's variant of the DKLs23 three-round threshold ECDSA protocol (Doerner, Kondi, Lee, shelat). It differs from DKLs23 in these ways:
+
+- Parties exchange and check their computed nonce point R. Without this check, the security of the protocol requires an additional computational assumption beyond the standard security of ECDSA. With this check, the protocol statistically UC-realizes the ECDSA signing functionality with no further assumptions required.
+- Parties check that they all output the same `s`, never a mix of `s` and `-s`.
+- Its security proof is decoupled from key generation (following Lindell 2024), so it applies to the library's additive and access-structure keys, including after refresh and `change_ac`.
+- It uses a relaxed zero-sharing functionality which preserves the security of the protocol while not requiring a dedicated setup or pre-shared seeds.
+
+See [cb-DKLs-theory.pdf](docs/theory/cb-DKLs-theory.pdf), Sections 2–4.
+
+**Key compatibility.** Additive and access-structure key blobs are protocol-neutral. The same key material can be used with either cb-DKLs or HLNR; there is no key-migration API. Access-structure keys continue to be converted to additive shares at signing time via `to_additive_share()`.
+
+**Breaking change / mixed-version rollout.** Changing the default signer from HLNR to cb-DKLs is a breaking change. Existing application source may still compile without changes, but an upgraded party will not automatically interoperate with a peer running an older library: the same signing API call starts a different MPC protocol. During a rolling upgrade, every upgraded party must explicitly select HLNR until all participating parties support and select cb-DKLs. The protocol choice must be coordinated before the signing session starts. The library does not negotiate protocols or fall back after communication begins.
+
+Both protocols use oblivious transfer for private multiplication. In order to make this efficient, they use OT-extension, meaning that they only need to do 256 base oblivious transfers that require elliptic-curve operations, and the rest use symmetric operations only.
+
+However, in order to keep things simple in terms of state that needs to be stored, both protocols run the base oblivious transfers from scratch *every time we sign*. This increases both rounds of communication and computational cost (each base oblivious transfer requires 3 elliptic curve multiplications by the receiver and 8 elliptic curve multiplications by the sender).
 
 An alternative, and much more efficient approach, is to run the base OTs once during key generation. Then, upon signing, assuming that `n` oblivious transfers are needed for the signing operation, the parties run OT-extension in order to obtain `n + 256` random oblivious transfers, and store the results of 256 transfers to use as "base OTs" in the next signing operation (to be used as the effective base OTs for the OT extension). The disadvantage of working in this way is that each party needs to hold these OT results as state, and this state needs to be updated in every signing operation.
 
-In addition to the above, the protocol that we use utilizes threshold ElGamal commitments, and we generate a new ElGamal key pair per signing operation, rather than doing this at key generation. This adds some additional cost as well, but has the advantage of keeping the state to be the key shares only, which is the minimum required.
+In addition to the above, HLNR utilizes threshold ElGamal commitments, and generates a new ElGamal key pair per signing operation, rather than doing this at key generation. This adds some additional cost as well, but has the advantage of keeping the state to be the key shares only, which is the minimum required.
+
+cb-DKLs uses OT-based random VOLE correlations. The public signing API runs OT-RVOLE inline while keeping long-lived key state limited to the EC key shares.
+
+The [`parallel_transport`](demo-cpp/parallel_transport) demo shows the efficient batching pattern: call `batch_precomp_ot_info_t::generate()` once, assign one generated entry to each signature, and run independent `sign_cb_dkls_precomputed()` executions in parallel. Each execution needs an independent signing session (including a unique signing `sid` and appropriately multiplexed or separate job/transport context) so that concurrent protocol messages cannot be mixed. Do not implement batching as a sequential loop over signatures, because that makes the online MPC round count grow linearly with the batch size. A single `generate()` call accepts at most `batch_precomp_ot_info_t::max_count` (256) entries; for more signatures, call it again with a fresh batch OT `sid`.
+
+Each generated `batch_precomp_ot_info_t` entry is one-time secret state. It must be used for exactly one signing attempt and discarded afterward, including when signing fails, aborts, or is cancelled. Never retry with, reuse, or copy an entry for another signing execution.
 
 ### Two-party ECDSA signing
 
@@ -264,7 +326,11 @@ In general, and this needs to be considered since the library is general purpose
 
 ### Constant-time
 
-By default, all computations on private information is supposed to be constant time,[^3] including low-level operations. We remark that *elliptic point addition* is *not* constant time. This is because it typically is not required to be constant time, and is therefore not supported in lower level libraries that we use.
+The library's constant-time measures aim to mitigate **timing side-channel attacks**, which are a subset of side-channel attacks. We prioritize timing leakage in MPC because a malicious participant can measure honest parties' response times remotely, while many other side-channel attacks require local or co-resident execution, or physical proximity to the target hardware. Constant-time execution alone does not establish resistance to other side channels, such as power consumption or electromagnetic emissions. Addressing these threats may require additional software, hardware, or deployment-specific countermeasures.
+
+By default, all computations on private information are supposed to be constant time,[^3] including low-level operations. However, *elliptic-curve point addition* is *not guaranteed to be constant-time by default*; its timing behavior depends on the curve backend and the code path used. The library provides explicit constant-time addition paths for secp256k1 and Ed25519; the generic OpenSSL `EC_POINT` backend does not currently support them.
+
+Secret-dependent memory access is a known qualification to this default. Indexing an array or table, or selecting one of several objects, using private information can expose the selected memory location to a local cache observer even when the surrounding arithmetic is constant time. We permit narrowly scoped exceptions when the candidate set is small, avoiding the access would require substantial extra cryptographic work or new backend primitives, and the difference is not practically observable through remote timing. Such exceptions must be called out at the relevant code path; this is not a general allowance for secret-dependent lookup tables. The accepted threat model for these paths excludes local or co-resident microarchitectural observation. Deployments requiring resistance to those attacks must isolate the process or use a constant-time backend/path.
 
 We remark that `muladd(a, b, H) = a·G + b·H` *is* constant time, and this is indeed needed for Pedersen and ElGamal commitments.
 

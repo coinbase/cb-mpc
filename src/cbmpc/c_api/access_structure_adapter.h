@@ -34,6 +34,9 @@ inline cbmpc_error_t to_cpp_access_structure(const cbmpc_access_structure_t* in,
   if (in->nodes_count < 0 || in->child_indices_count < 0) return E_BADARG;
   if (in->nodes_count == 0) return E_BADARG;
   if (in->nodes_count > CBMPC_ACCESS_STRUCTURE_MAX_NODES) return E_RANGE;
+  // A valid tree has exactly `nodes_count - 1` edges, so a longer child-index
+  // array can never be fully referenced. Cap it before any per-node allocation.
+  if (in->child_indices_count > CBMPC_ACCESS_STRUCTURE_MAX_NODES) return E_RANGE;
   if (!in->nodes) return E_BADARG;
   if (in->child_indices_count > 0 && !in->child_indices) return E_BADARG;
   if (in->root_index < 0 || in->root_index >= in->nodes_count) return E_BADARG;
@@ -57,6 +60,9 @@ inline cbmpc_error_t to_cpp_access_structure(const cbmpc_access_structure_t* in,
       if (n.child_indices_offset < 0 || n.child_indices_count < 0) return E_BADARG;
       if (n.child_indices_count > 0) {
         if (n.child_indices_offset > in->child_indices_count - n.child_indices_count) return E_BADARG;
+        // A node cannot have more children than there are other nodes (malformed
+        // tree, same class as cycle/reuse). Checked before reserve().
+        if (n.child_indices_count > in->nodes_count - 1) return E_BADARG;
       }
 
       auto node = coinbase::api::access_structure_t{};

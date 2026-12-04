@@ -93,6 +93,10 @@ inline error_t parse_ek_blob(mem_t ek, base_pke_ek_blob_v1_t& out) {
   error_t rv = coinbase::convert(out, ek);
   if (rv) return rv;
   if (out.version != base_pke_key_blob_version_v1) return coinbase::error(E_FORMAT, "unsupported base PKE key version");
+  // Enforce the policy on raw blobs too, not just the modulus-import convenience API.
+  if (out.key_type == static_cast<uint32_t>(base_pke_key_type_v1::rsa_oaep_2048) &&
+      EVP_PKEY_get_bits(out.rsa_ek.pointer()) != coinbase::crypto::RSA_KEY_LENGTH)
+    return coinbase::error(E_BADARG, "RSA base PKE modulus must be exactly 2048 bits");
   return SUCCESS;
 }
 
@@ -100,6 +104,9 @@ inline error_t parse_dk_blob(mem_t dk, base_pke_dk_blob_v1_t& out) {
   error_t rv = coinbase::convert(out, dk);
   if (rv) return rv;
   if (out.version != base_pke_key_blob_version_v1) return coinbase::error(E_FORMAT, "unsupported base PKE key version");
+  if (out.key_type == static_cast<uint32_t>(base_pke_key_type_v1::rsa_oaep_2048) &&
+      EVP_PKEY_get_bits(out.rsa_dk.pointer()) != coinbase::crypto::RSA_KEY_LENGTH)
+    return coinbase::error(E_BADARG, "RSA base PKE modulus must be exactly 2048 bits");
   return SUCCESS;
 }
 

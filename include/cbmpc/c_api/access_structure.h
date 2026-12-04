@@ -21,6 +21,8 @@ extern "C" {
 // Requirements:
 // - `root_index` must be a valid index in [0, nodes_count).
 // - `nodes_count` must not exceed `CBMPC_ACCESS_STRUCTURE_MAX_NODES`.
+// - `child_indices_count` must not exceed `CBMPC_ACCESS_STRUCTURE_MAX_NODES`.
+// - Each node's `child_indices_count` must not exceed `nodes_count - 1`.
 // - Tree depth (number of edges from the root) must not exceed
 //   `CBMPC_ACCESS_STRUCTURE_MAX_DEPTH`.
 // - The node graph rooted at `root_index` must be a tree:

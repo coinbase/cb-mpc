@@ -17,9 +17,15 @@ using party_t = coinbase::api::party_2p_t;
 //
 // The output `key_blob` is a versioned, opaque byte string that can be persisted
 // by the caller and used in other API calls.
+//
+// On error, `key_blob` is left empty.
 error_t dkg(const coinbase::api::job_2p_t& job, curve_id curve, buf_t& key_blob);
 
 // Refresh an existing key share, producing a new share (same public key).
+//
+// `new_key_blob` may be the same buffer as `key_blob` (in-place refresh). On error,
+// `new_key_blob` is left empty, unless it overlaps `key_blob`; then it is left
+// unchanged so the caller keeps the old share.
 error_t refresh(const coinbase::api::job_2p_t& job, mem_t key_blob, buf_t& new_key_blob);
 
 // Sign a message hash (not the raw message) using ECDSA-2PC.
@@ -48,8 +54,8 @@ error_t get_public_key_compressed(mem_t key_blob, buf_t& pub_key);
 // verified against its corresponding curve point Q = x*G.
 //
 // Notes:
-// - Intended for full key blobs. If you detached a scalar share, persist the
-//   returned public share point separately (or call this API before detaching).
+// - Requires a full key blob. A scalar-detached blob is rejected, so persist the
+//   returned public share point separately (call this API before detaching).
 error_t get_public_share_compressed(mem_t key_blob, buf_t& out_public_share_compressed);
 
 // Detach the private scalar share field from a key blob, producing:
@@ -62,6 +68,12 @@ error_t get_public_share_compressed(mem_t key_blob, buf_t& out_public_share_comp
 //   recovers the private scalar. Protect it exactly like the full P1 key blob.
 // - Detachment disables direct signing/refresh use; it does not sanitize all
 //   material from which the scalar can be recovered.
+//
+// Usage:
+// - The scalar-detached blob is accepted only by `attach_private_scalar`. Every
+//   other key-blob API, including `get_public_key_compressed` and
+//   `get_public_share_compressed`, rejects it. Read the public key and this
+//   party's public share from the full key blob before detaching.
 //
 // Note (ECDSA-2PC encoding):
 // - Unlike ECDSA-MP, this scalar encoding is NOT fixed-length. ECDSA-2PC keeps

@@ -60,6 +60,7 @@ ghas: submodules openssl-linux build
 
 .PHONY: submodules
 submodules:
+	git submodule sync --recursive
 	git submodule update --init --recursive
 
 # OpenSSL build targets

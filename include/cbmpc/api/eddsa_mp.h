@@ -33,8 +33,8 @@ error_t dkg_additive(const job_mp_t& job, curve_id curve, buf_t& key_blob, buf_t
 // - The output key blob represents an access-structure key share and
 //   is not directly usable with `sign_additive()`. Use `sign_ac()` to sign with an online
 //   quorum (it derives additive shares internally).
-// - `sid` is an in/out session id used by the protocol. Callers may pass an
-//   empty buffer to let the protocol derive one.
+// - `sid` receives the session id derived by the protocol. Any previous
+//   contents are discarded.
 //
 // Supported curves: `curve_id::ed25519`.
 error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_structure_t& access_structure,
@@ -44,6 +44,10 @@ error_t dkg_ac(const job_mp_t& job, curve_id curve, buf_t& sid, const access_str
 //
 // `sid` is an in/out session id used by the refresh protocol. Callers may pass
 // an empty buffer to let the protocol derive one.
+//
+// `new_key_blob` may be the same buffer as `key_blob` (in-place refresh). On error,
+// `new_key_blob` is left empty, unless it overlaps `key_blob`; then it is left
+// unchanged so the caller keeps the old share.
 error_t refresh_additive(const job_mp_t& job, buf_t& sid, mem_t key_blob, buf_t& new_key_blob);
 
 // Refresh an existing key share set using the access-structure refresh protocol.
@@ -53,10 +57,33 @@ error_t refresh_additive(const job_mp_t& job, buf_t& sid, mem_t key_blob, buf_t&
 // - The output key blob represents an access-structure key share and
 //   is not directly usable with `sign_additive()`. Use `sign_ac()` to sign with an online
 //   quorum (it derives additive shares internally).
-// - `sid` is an in/out session id used by the protocol. Callers may pass an
-//   empty buffer to let the protocol derive one.
+// - `sid` receives the session id derived by the protocol. Any previous
+//   contents are discarded.
+// - The storage referenced by `key_blob` must not overlap `sid`. On overlap,
+//   the function returns `E_BADARG` without modifying either output.
+// - `new_key_blob` may be the same buffer as `key_blob` (in-place refresh). On any
+//   other error, `new_key_blob` is left empty, unless it overlaps `key_blob`; then
+//   it is left unchanged so the caller keeps the old share.
 error_t refresh_ac(const job_mp_t& job, buf_t& sid, mem_t key_blob, const access_structure_t& access_structure,
                    const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob);
+
+// Change the access structure protecting a threshold DKG key without changing
+// its public key.
+//
+// `job.party_names` must be exactly the union of `quorum_party_names` and the
+// leaves of `new_access_structure`. The active parties must satisfy
+// `old_access_structure` and contain only its leaves.
+//
+// Parties that are leaves of `old_access_structure` must provide their
+// `old_key_blob`. New-only parties pass an empty blob. The function returns a
+// new key blob on parties in `new_access_structure`; active old-only parties
+// receive an empty `new_key_blob`. `sid` is output on every participating
+// party.
+// `sid`, `new_key_blob`, and the storage referenced by `old_key_blob` must not
+// overlap. On overlap, the function returns `E_BADARG` without modifying either output.
+error_t change_ac(const job_mp_t& job, curve_id curve, buf_t& sid, mem_t old_key_blob,
+                  const access_structure_t& old_access_structure, const access_structure_t& new_access_structure,
+                  const std::vector<std::string_view>& quorum_party_names, buf_t& new_key_blob);
 
 // Sign a message with EdDSA-MP (Ed25519) and output signature on `sig_receiver`.
 //
@@ -68,7 +95,7 @@ error_t refresh_ac(const job_mp_t& job, buf_t& sid, mem_t key_blob, const access
 error_t sign_additive(const job_mp_t& job, mem_t key_blob, mem_t msg, party_idx_t sig_receiver, buf_t& sig);
 
 // Sign a message with EdDSA-MP (Ed25519) using an access-structure key share (from
-// `dkg_ac` / `refresh_ac`).
+// `dkg_ac` / `refresh_ac` / `change_ac`).
 //
 // This API first derives an additive-share signing key for the **online** signing
 // parties in `job.party_names` and then runs the normal `sign_additive()` protocol among

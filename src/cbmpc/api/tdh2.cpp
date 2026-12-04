@@ -138,6 +138,11 @@ error_t dkg_additive(const coinbase::api::job_mp_t& job, curve_id curve, buf_t& 
 error_t dkg_ac(const coinbase::api::job_mp_t& job, curve_id curve, buf_t& sid,
                const access_structure_t& access_structure, const std::vector<std::string_view>& quorum_party_names,
                buf_t& public_key, std::vector<buf_t>& public_shares, buf_t& private_share) {
+  public_key.free();
+  private_share.free();
+  sid.free();
+  public_shares.clear();
+
   error_t rv = validate_job_mp(job);
   if (rv) return rv;
 
@@ -152,15 +157,13 @@ error_t dkg_ac(const coinbase::api::job_mp_t& job, curve_id curve, buf_t& sid,
   coinbase::mpc::party_set_t quorum_party_set;
   rv = coinbase::api::detail::to_internal_party_set(job.party_names, quorum_party_names, quorum_party_set);
   if (rv) return rv;
+  rv = coinbase::api::detail::validate_access_structure_quorum(ac, quorum_party_names);
+  if (rv) return rv;
 
   coinbase::mpc::job_mp_t mpc_job = to_internal_job(job);
   coinbase::mpc::eckey::key_share_mp_t key;
 
-  public_key.free();
-  private_share.free();
-  public_shares.clear();
-
-  rv = coinbase::mpc::eckey::key_share_mp_t::dkg_ac(mpc_job, icurve, sid, ac, quorum_party_set, key);
+  rv = coinbase::mpc::eckey::key_share_mp_t::dkg_threshold(mpc_job, ac, quorum_party_set, key, sid);
   if (rv) return rv;
 
   rv = serialize_public_outputs(job, key, sid, public_key, public_shares);
