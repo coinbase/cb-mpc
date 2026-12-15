@@ -467,7 +467,9 @@ TEST(ECDSAMPCOutput, CbDklsRejectsOutOfRangePeerScalarsWithoutThrowing) {
     for (int i = 0; i < n; i++) {
       EXPECT_FALSE(threw[i]);
       EXPECT_EQ(mutating_jobs[i]->mutated(), !final_share || i == sig_receiver);
-      EXPECT_EQ(results[i], final_share && i != sig_receiver ? SUCCESS : E_CRYPTO);
+      const error_t expected =
+          final_share && i != sig_receiver ? static_cast<error_t>(SUCCESS) : static_cast<error_t>(E_CRYPTO);
+      EXPECT_EQ(results[i], expected);
       EXPECT_TRUE(sigs[i].empty());
     }
   }
