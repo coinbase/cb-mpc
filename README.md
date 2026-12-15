@@ -1,5 +1,15 @@
 # Coinbase MPC
 
+> [!WARNING]
+> **Elliptic curve selection (December 2026)**
+>
+> In light of recent developments in AI-assisted cryptanalysis, **256-bit elliptic curve keys should not be used.**
+> Rather, P-384 or P-521 must be used; our recommendation is to use **P-521**.
+>
+> P-521 is not available in cb-mpc v0.3.0, but we plan for it in future releases.
+> Note also that cb-mpc does not support post-quantum signatures at this time.
+> See the [migration guidance for ECDSA and EdDSA](#supported-protocols).
+
 # Table of Contents
 
 - [Introduction](#introduction)
@@ -306,6 +316,8 @@ For example, for a one-off testing, you can run
 
 # Supported Protocols
 
+_Multiparty ECDSA signing in v0.3.0 supports secp256k1 and P-256. Based on recent announcements, migration away from all 256-bit elliptic curves is necessary, including for EdDSA. We plan to add P-521 support for applications that still wish to work with elliptic-curve cryptography. P-521 is not available in this release._
+
 Please note that all cryptographic code has a specification (except for code like wrappers around OpenSSL and the like), but there are some protocol specifications that are not implemented but still appear in the specifications since they may be useful for some application developers.
 
 <table>
@@ -400,6 +412,8 @@ Please note that all cryptographic code has a specification (except for code lik
 We have outlined our cryptographic design principles and some conventions regarding our documentation in our [design principles document](/docs/general-principles.pdf). Furthermore, our [secure usage document](/SECURE_USAGE.md) describes important security guidelines that should be followed when using the library.
 
 We strive to make computations on private information constant-time to mitigate **timing side-channel attacks**, subject to the qualifications in our [secure usage guidance](/SECURE_USAGE.md#constant-time). This does not imply protection against other side channels, such as power consumption or electromagnetic emissions. Constant-time behavior depends on the CPU architecture, compiler, and operating system and is not guaranteed on all platforms. We have outlined our efforts in the [constant-time document](/docs/constant-time.pdf).
+
+See the [independent security assessments](docs/README.md#security-assessments) for details on the components reviewed and the findings.
 
 # External Dependencies
 
