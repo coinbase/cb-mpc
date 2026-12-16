@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1788189783839,
+  "lastUpdate": 1797424711561,
   "repoUrl": "https://github.com/coinbase/cb-mpc",
   "entries": {
     "Benchmark": [
@@ -7944,6 +7944,174 @@ window.BENCHMARK_DATA = {
             "value": 288.256594262282,
             "unit": "us/iter",
             "extra": "iterations: 2440\ncpu: 288.2358102459016 us\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "yihsiuc@pm.me",
+            "name": "Yi-Hsiu Chen",
+            "username": "hsiuhsiu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08420400664f55b9f66ff98166db7fd9a4ebf015",
+          "message": "chore: release v0.3.0 (#139)",
+          "timestamp": "2026-12-16T04:01:21-08:00",
+          "tree_id": "71e81559fb80b1fa95e28775974d15ea3ef83a64",
+          "url": "https://github.com/coinbase/cb-mpc/commit/08420400664f55b9f66ff98166db7fd9a4ebf015"
+        },
+        "date": 1797424710934,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "Core/Hash/SHA256/16",
+            "value": 0.1918329389923285,
+            "unit": "us/iter",
+            "extra": "iterations: 3634756\ncpu: 0.19181689830073878 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/SHA256/64",
+            "value": 0.2154220904181401,
+            "unit": "us/iter",
+            "extra": "iterations: 3177613\ncpu: 0.21540614543054803 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/SHA256/256",
+            "value": 0.3236670246440996,
+            "unit": "us/iter",
+            "extra": "iterations: 2199394\ncpu: 0.32364420972322394 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/SHA256/1024",
+            "value": 0.7550475836047273,
+            "unit": "us/iter",
+            "extra": "iterations: 927042\ncpu: 0.7549991489058749 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/SHA256/4096",
+            "value": 2.429087685631267,
+            "unit": "us/iter",
+            "extra": "iterations: 285041\ncpu: 2.428916471665481 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/HMAC-SHA256/16",
+            "value": 0.5731666117092045,
+            "unit": "us/iter",
+            "extra": "iterations: 1231252\ncpu: 0.5731490442249029 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/HMAC-SHA256/64",
+            "value": 0.6189150782388267,
+            "unit": "us/iter",
+            "extra": "iterations: 1147256\ncpu: 0.6188737526759505 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/HMAC-SHA256/256",
+            "value": 0.7269980450284941,
+            "unit": "us/iter",
+            "extra": "iterations: 952955\ncpu: 0.7269467876237592 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/HMAC-SHA256/1024",
+            "value": 1.1538742439179412,
+            "unit": "us/iter",
+            "extra": "iterations: 610714\ncpu: 1.1537973077414307 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/HMAC-SHA256/4096",
+            "value": 2.854059298846125,
+            "unit": "us/iter",
+            "extra": "iterations: 241944\ncpu: 2.8538403762854214 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-128/1024",
+            "value": 0.4699393377487173,
+            "unit": "us/iter",
+            "extra": "iterations: 1488438\ncpu: 0.4698972405971894 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-128/4096",
+            "value": 0.6127027498465211,
+            "unit": "us/iter",
+            "extra": "iterations: 1147155\ncpu: 0.6126541818673144 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-128/16384",
+            "value": 1.1564485486900822,
+            "unit": "us/iter",
+            "extra": "iterations: 602249\ncpu: 1.1563953630475103 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-128/65536",
+            "value": 3.327171055775959,
+            "unit": "us/iter",
+            "extra": "iterations: 209230\ncpu: 3.326949729962236 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-128/262144",
+            "value": 11.934434452376271,
+            "unit": "us/iter",
+            "extra": "iterations: 59247\ncpu: 11.933633382280954 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-128/1048576",
+            "value": 48.609932524644464,
+            "unit": "us/iter",
+            "extra": "iterations: 14509\ncpu: 48.60389654697076 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-128/4194304",
+            "value": 190.21073304155698,
+            "unit": "us/iter",
+            "extra": "iterations: 3656\ncpu: 190.1948419037198 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-256/1024",
+            "value": 0.5048917442764237,
+            "unit": "us/iter",
+            "extra": "iterations: 1366773\ncpu: 0.5048606849857277 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-256/4096",
+            "value": 0.6708169217391403,
+            "unit": "us/iter",
+            "extra": "iterations: 1045389\ncpu: 0.6707830118740477 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-256/16384",
+            "value": 1.3108385205449065,
+            "unit": "us/iter",
+            "extra": "iterations: 538793\ncpu: 1.3107230940268342 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-256/65536",
+            "value": 3.858047588280529,
+            "unit": "us/iter",
+            "extra": "iterations: 182629\ncpu: 3.857878984170108 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-256/262144",
+            "value": 13.89108932405575,
+            "unit": "us/iter",
+            "extra": "iterations: 50300\ncpu: 13.889693141153126 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-256/1048576",
+            "value": 56.14700058556494,
+            "unit": "us/iter",
+            "extra": "iterations: 11954\ncpu: 55.914880793039856 us\nthreads: 1"
+          },
+          {
+            "name": "Core/Hash/AES-GCM-256/4194304",
+            "value": 220.11645099898487,
+            "unit": "us/iter",
+            "extra": "iterations: 3153\ncpu: 220.09603488740805 us\nthreads: 1"
           }
         ]
       }
