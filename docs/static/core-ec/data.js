@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1788189781131,
+  "lastUpdate": 1797424707905,
   "repoUrl": "https://github.com/coinbase/cb-mpc",
   "entries": {
     "Benchmark": [
@@ -4848,6 +4848,186 @@ window.BENCHMARK_DATA = {
             "value": 23.809692175370174,
             "unit": "us/iter",
             "extra": "iterations: 26161\ncpu: 23.807096135468917 us\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "yihsiuc@pm.me",
+            "name": "Yi-Hsiu Chen",
+            "username": "hsiuhsiu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08420400664f55b9f66ff98166db7fd9a4ebf015",
+          "message": "chore: release v0.3.0 (#139)",
+          "timestamp": "2026-12-16T04:01:21-08:00",
+          "tree_id": "71e81559fb80b1fa95e28775974d15ea3ef83a64",
+          "url": "https://github.com/coinbase/cb-mpc/commit/08420400664f55b9f66ff98166db7fd9a4ebf015"
+        },
+        "date": 1797424707382,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "Core/EC/Add/secp256k1",
+            "value": 0.22641506714506301,
+            "unit": "us/iter",
+            "extra": "iterations: 3097176\ncpu: 0.22638133544880887 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Add/Ed25519",
+            "value": 0.24952000565400922,
+            "unit": "us/iter",
+            "extra": "iterations: 2822777\ncpu: 0.24950747012604962 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Add/P-256",
+            "value": 0.44319370712158646,
+            "unit": "us/iter",
+            "extra": "iterations: 1576989\ncpu: 0.4431683182317695 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/SelfAdd/secp256k1",
+            "value": 0.10106528575942274,
+            "unit": "us/iter",
+            "extra": "iterations: 6849748\ncpu: 0.10105868989632902 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/SelfAdd/Ed25519",
+            "value": 0.12757431865516364,
+            "unit": "us/iter",
+            "extra": "iterations: 5583773\ncpu: 0.12756687691279706 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/SelfAdd/P-256",
+            "value": 0.5232156590000159,
+            "unit": "us/iter",
+            "extra": "iterations: 1000000\ncpu: 0.5231846709999992 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Add_CT/secp256k1",
+            "value": 1.6923822616709998,
+            "unit": "us/iter",
+            "extra": "iterations: 415056\ncpu: 1.6922843568096835 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Add_CT/Ed25519",
+            "value": 0.2441155071621372,
+            "unit": "us/iter",
+            "extra": "iterations: 2809289\ncpu: 0.24410254089201947 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply/secp256k1",
+            "value": 28.39154874583582,
+            "unit": "us/iter",
+            "extra": "iterations: 24279\ncpu: 28.388774249351297 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply/Ed25519",
+            "value": 45.81475066883802,
+            "unit": "us/iter",
+            "extra": "iterations: 15325\ncpu: 45.812224339314774 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply/P-256",
+            "value": 32.087936778700005,
+            "unit": "us/iter",
+            "extra": "iterations: 21749\ncpu: 32.08586348797641 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_VT/secp256k1",
+            "value": 20.61323499654919,
+            "unit": "us/iter",
+            "extra": "iterations: 34792\ncpu: 20.61258726143942 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_VT/Ed25519",
+            "value": 40.60177782985478,
+            "unit": "us/iter",
+            "extra": "iterations: 17068\ncpu: 40.59867940004687 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_VT/P-256",
+            "value": 31.854091061937826,
+            "unit": "us/iter",
+            "extra": "iterations: 22007\ncpu: 31.852251465442837 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_G/secp256k1",
+            "value": 10.602357273814865,
+            "unit": "us/iter",
+            "extra": "iterations: 65997\ncpu: 10.601715229480117 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_G/Ed25519",
+            "value": 10.387360488224209,
+            "unit": "us/iter",
+            "extra": "iterations: 67428\ncpu: 10.386670982381215 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_G/P-256",
+            "value": 5.615530868890357,
+            "unit": "us/iter",
+            "extra": "iterations: 126276\ncpu: 5.615140232506568 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_G_VT/secp256k1",
+            "value": 10.741125369094833,
+            "unit": "us/iter",
+            "extra": "iterations: 65024\ncpu: 10.740406249999962 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_G_VT/Ed25519",
+            "value": 5.040417170000637,
+            "unit": "us/iter",
+            "extra": "iterations: 100000\ncpu: 5.040012190000027 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Multiply_G_VT/P-256",
+            "value": 5.529977906365259,
+            "unit": "us/iter",
+            "extra": "iterations: 125466\ncpu: 5.529539333365219 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/MulAdd/secp256k1",
+            "value": 40.52844703021748,
+            "unit": "us/iter",
+            "extra": "iterations: 17274\ncpu: 40.526056964223876 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/MulAdd/Ed25519",
+            "value": 56.425603223203275,
+            "unit": "us/iter",
+            "extra": "iterations: 12410\ncpu: 56.42281353746961 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/MulAdd/P-256",
+            "value": 38.337672141016334,
+            "unit": "us/iter",
+            "extra": "iterations: 18267\ncpu: 38.33569283407229 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Check/secp256k1",
+            "value": 1.521195464886872,
+            "unit": "us/iter",
+            "extra": "iterations: 461510\ncpu: 1.5211150029251757 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Check/Ed25519",
+            "value": 24.027436351837984,
+            "unit": "us/iter",
+            "extra": "iterations: 29286\ncpu: 24.02615553506794 us\nthreads: 1"
+          },
+          {
+            "name": "Core/EC/Check/P-256",
+            "value": 0.14494015384155493,
+            "unit": "us/iter",
+            "extra": "iterations: 4853695\ncpu: 0.1449296888246996 us\nthreads: 1"
           }
         ]
       }
