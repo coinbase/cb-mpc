@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1788189792517,
+  "lastUpdate": 1797424721592,
   "repoUrl": "https://github.com/coinbase/cb-mpc",
   "entries": {
     "Benchmark": [
@@ -1848,6 +1848,48 @@ window.BENCHMARK_DATA = {
             "value": 11452.616500000364,
             "unit": "us/iter",
             "extra": "iterations: 62\ncpu: 11451.654435483868 us\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "yihsiuc@pm.me",
+            "name": "Yi-Hsiu Chen",
+            "username": "hsiuhsiu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08420400664f55b9f66ff98166db7fd9a4ebf015",
+          "message": "chore: release v0.3.0 (#139)",
+          "timestamp": "2026-12-16T04:01:21-08:00",
+          "tree_id": "71e81559fb80b1fa95e28775974d15ea3ef83a64",
+          "url": "https://github.com/coinbase/cb-mpc/commit/08420400664f55b9f66ff98166db7fd9a4ebf015"
+        },
+        "date": 1797424721010,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "MPC/OT/BaseOT/Step1_R2S/256",
+            "value": 17035.838756095385,
+            "unit": "us/iter",
+            "extra": "iterations: 41\ncpu: 17033.780634146344 us\nthreads: 1"
+          },
+          {
+            "name": "MPC/OT/BaseOT/Step2_S2R/256",
+            "value": 72935.41422222916,
+            "unit": "us/iter",
+            "extra": "iterations: 9\ncpu: 72930.48000000001 us\nthreads: 1"
+          },
+          {
+            "name": "MPC/OT/BaseOT/OutputR/256",
+            "value": 9322.448783782296,
+            "unit": "us/iter",
+            "extra": "iterations: 74\ncpu: 9321.643608108108 us\nthreads: 1"
           }
         ]
       }
