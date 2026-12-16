@@ -43,6 +43,10 @@ inline uint64_t subx(uint64_t x, uint64_t y, uint64_t& borrow) {
 
 struct alignas(32) uint256_t {
   uint64_t w0, w1, w2, w3;
+  // Internal/full-API trusted-input helpers, not validating deserializers.
+  // Require valid decimal/hex text with no embedded NULs and a value in [0, 2^256 - 1].
+  // Values above 2^256 - 1 trigger cb_assert; negative values are silently converted
+  // to their absolute value. These wrappers return no recoverable errors.
   static uint256_t from_hex(const std::string& hex) { return from_bn(bn_t::from_hex(hex.c_str())); }
   static uint256_t from_str(const std::string& str) { return from_bn(bn_t::from_string(str.c_str())); }
 
@@ -69,90 +73,74 @@ struct alignas(32) uint256_t {
   static void sqr_noasm(uint64_t r[8], const uint256_t& a);
   static void sqr(uint64_t r[8], const uint256_t& a);
 
-  static uint256_t get_mont_rr(const uint256_t& mod);
   static uint256_t make(uint64_t w0, uint64_t w1 = 0, uint64_t w2 = 0, uint64_t w3 = 0);
 
  private:
   uint64_t add_raw(const uint256_t& a, const uint256_t& b);
+  uint64_t sub_raw(const uint256_t& a, const uint256_t& b);
   uint64_t cnd_add_raw(bool flag, const uint256_t& a);
   uint64_t cnd_sub_raw(bool flag, const uint256_t& a);
   uint64_t cnd_neg_raw(bool flag);
   static void cnd_swap(bool flag, uint256_t& a, uint256_t& b);
 };
 
-struct uint320_t {
-  uint64_t w0, w1, w2, w3, w4;
-  void from_bn(const bn_t& bn);
-  static uint320_t get_barrett_mu(const uint256_t& mod);
-};
+inline void add_mod_raw256(uint64_t r[], const uint64_t a[], const uint64_t b[], const uint64_t m[]) {
+  uint64_t carry = 0;
+  uint64_t s0 = addx(a[0], b[0], carry);
+  uint64_t s1 = addx(a[1], b[1], carry);
+  uint64_t s2 = addx(a[2], b[2], carry);
+  uint64_t s3 = addx(a[3], b[3], carry);
+  uint64_t borrow = 0;
+  uint64_t d0 = subx(s0, m[0], borrow);
+  uint64_t d1 = subx(s1, m[1], borrow);
+  uint64_t d2 = subx(s2, m[2], borrow);
+  uint64_t d3 = subx(s3, m[3], borrow);
+  subx(carry, 0, borrow);
+  uint64_t mask = -borrow;
+  r[0] = d0 ^ ((d0 ^ s0) & mask);
+  r[1] = d1 ^ ((d1 ^ s1) & mask);
+  r[2] = d2 ^ ((d2 ^ s2) & mask);
+  r[3] = d3 ^ ((d3 ^ s3) & mask);
+}
 
-class alignas(32) bn256_t {
- public:
-  bn256_t();
-  ~bn256_t();
-  bn256_t(const bn256_t& x);
-  bn256_t(const bn_t& x);
-  bn256_t(uint64_t x);
+inline void sub_mod_raw256(uint64_t r[], const uint64_t a[], const uint64_t b[], const uint64_t m[]) {
+  uint64_t borrow = 0;
+  uint64_t d0 = subx(a[0], b[0], borrow);
+  uint64_t d1 = subx(a[1], b[1], borrow);
+  uint64_t d2 = subx(a[2], b[2], borrow);
+  uint64_t d3 = subx(a[3], b[3], borrow);
+  uint64_t mask = -borrow;
+  uint64_t m0 = m[0] & mask;
+  uint64_t m1 = m[1] & mask;
+  uint64_t m2 = m[2] & mask;
+  uint64_t m3 = m[3] & mask;
+  uint64_t carry = 0;
+  r[0] = addx(d0, m0, carry);
+  r[1] = addx(d1, m1, carry);
+  r[2] = addx(d2, m2, carry);
+  r[3] = addx(d3, m3, carry);
+}
 
-  bn256_t& operator=(const bn256_t& x);
-  bn256_t& operator=(const bn_t& x);
-  bn256_t& operator=(uint64_t x);
-  operator bn_t() const;
+inline void neg_mod_raw256(uint64_t r[], const uint64_t a[], const uint64_t m[]) {
+  uint64_t borrow = 0;
+  uint64_t d0 = subx(0, a[0], borrow);
+  uint64_t d1 = subx(0, a[1], borrow);
+  uint64_t d2 = subx(0, a[2], borrow);
+  uint64_t d3 = subx(0, a[3], borrow);
+  uint64_t mask = -borrow;
+  uint64_t m0 = m[0] & mask;
+  uint64_t m1 = m[1] & mask;
+  uint64_t m2 = m[2] & mask;
+  uint64_t m3 = m[3] & mask;
+  uint64_t carry = 0;
+  r[0] = addx(d0, m0, carry);
+  r[1] = addx(d1, m1, carry);
+  r[2] = addx(d2, m2, carry);
+  r[3] = addx(d3, m3, carry);
+}
 
-  bool operator==(uint64_t x) const;
-  bool operator!=(uint64_t x) const;
-
-  bool operator==(const bn256_t& b) const;
-  bool operator!=(const bn256_t& b) const;
-  bool operator>(const bn256_t& b) const;
-  bool operator<(const bn256_t& b) const;
-  bool operator>=(const bn256_t& b) const;
-  bool operator<=(const bn256_t& b) const;
-
-  bn256_t operator+(const bn256_t& b) const;
-  bn256_t operator-(const bn256_t& b) const;
-  bn256_t operator*(const bn256_t& b) const;
-  bn256_t operator/(const bn256_t& b) const;
-
-  bn256_t& operator+=(const bn256_t& b);
-  bn256_t& operator-=(const bn256_t& b);
-  bn256_t& operator*=(const bn256_t& b);
-  bn256_t& operator/=(const bn256_t& b);
-
-  bn256_t operator-() const;
-  bn256_t inv_mod(const mod_t& q) const;
-
-  static void add_mod(bn256_t& r, const bn256_t& a, const bn256_t& b, const mod_t& mod);
-  static void sub_mod(bn256_t& r, const bn256_t& a, const bn256_t& b, const mod_t& mod);
-  static void neg_mod(bn256_t& r, const bn256_t& a, const mod_t& mod);
-
-  void to_bin(byte_ptr m) const;
-  buf_t to_bin() const;
-  static bn256_t from_bin(mem_t m);
-  void convert(coinbase::converter_t& c);
-  static bn256_t rand(const mod_t& q);
-  int get_bit(int b) const;
-
-  bn256_t to_mont() const;
-  bn256_t from_mont() const;
-  static bn256_t mont_mul(const bn256_t& a, const bn256_t& b);
-
-  static void mul_add_no_reduce(uint64_t r[8], const bn256_t& a, const bn256_t& b);
-  static void add_no_reduce(uint64_t r[8], const bn256_t& a);
-  static bn256_t reduce(uint64_t r[8]);
-  static bn256_t reduce(uint64_t r[8], const mod_t& mod);
-  static bn256_t two_to_pow(int n);
-
- private:
-  uint64_t w0, w1, w2, w3;
-  void barrett_reduce(uint64_t x[8], const uint64_t* m, const uint64_t* mu);
-  void mont_mul(const bn256_t& a, const bn256_t& b, const uint64_t* m, uint64_t mont_prime);
-  void mont_reduce(uint64_t u[8], const uint64_t* m, uint64_t mont_prime);
-};
-
-bn256_t SUM_MOD(const std::vector<bn256_t>& v, const mod_t& q);
-bn256_t SUM(const std::vector<bn256_t>& v);
+int cmp_raw256(const uint64_t a[], const uint64_t b[]);
+void mul_mod_raw256(uint64_t r[4], const uint64_t a[4], const uint64_t b[4], const uint64_t m[4], const uint64_t mu[5]);
+void barrett_reduce_raw256(uint64_t r[4], uint64_t x[8], const uint64_t m[4], const uint64_t mu[5]);
 
 }  // namespace coinbase::crypto
-
-using coinbase::crypto::bn256_t;

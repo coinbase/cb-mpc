@@ -133,7 +133,7 @@ buf256_t buf256_t::reverse_bytes() const {
 
 void buf256_t::convert(coinbase::converter_t& converter) {
   if (converter.is_write()) {
-    if (!converter.is_calc_size()) save(converter.current());
+    if (!converter.is_calc_size()) save(converter.reserve(32));
   } else {
     if (converter.is_error() || !converter.at_least(32)) {
       converter.set_error();

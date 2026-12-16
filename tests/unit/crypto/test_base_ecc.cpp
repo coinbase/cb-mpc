@@ -145,29 +145,6 @@ TEST_F(ECC, secp256k1) {
   }
 }
 
-TEST_F(ECC, secp256k1_batch_get_coordinates) {
-  std::vector<ecc_point_t> points;
-  for (int i = 1; i <= 8; ++i) points.push_back(bn_t(i) * curve_secp256k1.generator());
-
-  std::vector<bn256_t> xs, ys;
-  ecurve_secp256k1_t::get_coordinates(points, xs, ys);
-
-  ASSERT_EQ(xs.size(), points.size());
-  ASSERT_EQ(ys.size(), points.size());
-  for (size_t i = 0; i < points.size(); ++i) {
-    bn_t x, y;
-    points[i].get_coordinates(x, y);
-    EXPECT_EQ(xs[i], bn256_t(x));
-    EXPECT_EQ(ys[i], bn256_t(y));
-  }
-}
-
-TEST_F(ECC, secp256k1_batch_get_coordinates_rejects_wrong_curve) {
-  std::vector<ecc_point_t> points = {ecc_point_t(curve_p256.generator())};
-  std::vector<bn256_t> xs, ys;
-  EXPECT_CB_ASSERT(ecurve_secp256k1_t::get_coordinates(points, xs, ys), "curve_secp256k1");
-}
-
 TEST_F(ECC, SumMulMatchesSequentialEvaluation) {
   auto check = [](ecurve_t curve, int count) {
     const auto& G = curve.generator();
@@ -301,6 +278,13 @@ TEST_F(ECC, DetachTransfersOsslPointOwnershipUntilReattached) {
   EXPECT_TRUE(reattached == original);
 }
 
+TEST_F(ECC, OsslPointConstructorDuplicatesRawPoint) {
+  const ecc_point_t original = bn_t(17) * curve_p256.generator();
+  const ecc_point_t imported(curve_p256, static_cast<const EC_POINT*>(original));
+
+  EXPECT_TRUE(imported == original);
+}
+
 TEST_F(ECC, KeyValidityAndPubKeyEquality) {
   ecc_prv_key_t empty;
   EXPECT_FALSE(empty.valid());
@@ -413,12 +397,10 @@ TEST_F(ECC, EcdhExecuteSupportsKeyAndCallbackBackends) {
 
 TEST_F(ECC, DefaultCurveInterfaceHooksAreNoOpOrUnsupported) {
   default_hook_curve_t curve;
-  ecc_point_t point;
   ecc_pub_key_t pub_key;
   ecc_prv_key_t prv_key;
   dylog_disable_scope_t no_log;
 
-  curve.set_ossl_point(point, nullptr);
   EXPECT_EQ(curve.pub_from_der(pub_key, mem_t()), E_NOT_SUPPORTED);
   EXPECT_EQ(curve.prv_from_der(prv_key, mem_t()), E_NOT_SUPPORTED);
 }
@@ -497,6 +479,14 @@ TEST_F(ECC, EcdsaSignatureDerRoundTrip) {
   EXPECT_EQ(parsed.get_s(), s);
 
   EXPECT_ER(parsed.from_der(curve_secp256k1, mem_t("not-der")));
+
+  const buf_t encoded = coinbase::ser(signature);
+  ecdsa_signature_t decoded;
+  ASSERT_OK(coinbase::deser(encoded, decoded));
+  EXPECT_TRUE(decoded.valid());
+  EXPECT_EQ(decoded.get_curve(), curve_secp256k1);
+  EXPECT_EQ(decoded.get_r(), r);
+  EXPECT_EQ(decoded.get_s(), s);
 }
 
 TEST_F(ECC, EcdsaSignVerifyAndRecoverPublicKey) {
@@ -530,6 +520,16 @@ TEST_F(ECC, CurveAndPointFormattingFindAndCoordinateEdges) {
   EXPECT_EQ(curve_out.str(), curve_p256.get_name());
   EXPECT_EQ(ecurve_t::find(curve_p256.get_group()), curve_p256);
   EXPECT_EQ(ecurve_t::find(curve_secp256k1.get_group()), curve_secp256k1);
+
+  EC_GROUP* unnamed_p256 = EC_GROUP_dup(curve_p256.get_group());
+  ASSERT_NE(unnamed_p256, nullptr);
+  EC_GROUP_set_curve_name(unnamed_p256, 0);
+  {
+    dylog_disable_scope_t no_log;
+    EXPECT_EQ(ecurve_t::find(unnamed_p256), curve_p256);
+  }
+  EC_GROUP_free(unnamed_p256);
+
   EXPECT_EQ(curve_p256.point_bin_size(), 65);
   EXPECT_EQ(curve_secp256k1.point_bin_size(), 65);
   EXPECT_EQ(curve_ed25519.point_bin_size(), 32);
@@ -548,28 +548,6 @@ TEST_F(ECC, CurveAndPointFormattingFindAndCoordinateEdges) {
   curve_secp256k1.infinity().get_coordinates(ix, iy);
   EXPECT_EQ(ix, 0);
   EXPECT_EQ(iy, 0);
-
-  std::vector<bn256_t> xs = {bn256_t(1)};
-  std::vector<bn256_t> ys = {bn256_t(2)};
-  std::vector<ecc_point_t> empty_points;
-  ecurve_secp256k1_t::get_coordinates(empty_points, xs, ys);
-  EXPECT_TRUE(xs.empty());
-  EXPECT_TRUE(ys.empty());
-}
-
-TEST_F(ECC, PointBn256CoordinatesMatchBnCoordinates) {
-  const ecc_point_t point = bn_t(5) * curve_secp256k1.generator();
-
-  bn_t x;
-  bn_t y;
-  point.get_coordinates(x, y);
-
-  bn256_t x256;
-  bn256_t y256;
-  point.get_coordinates(x256, y256);
-
-  EXPECT_EQ(bn_t(x256), x);
-  EXPECT_EQ(bn_t(y256), y);
 }
 
 TEST_F(ECC, Bip340VerifyAcceptsConstructedSignatureAndRejectsMalformedInputs) {
@@ -613,12 +591,23 @@ TEST_F(ECC, Bip340VerifyAcceptsConstructedSignatureAndRejectsMalformedInputs) {
 }
 
 TEST_F(ECC, UnsupportedKeyDerSerializationFailsExplicitly) {
-  ecc_prv_key_t prv_key;
-  prv_key.generate(curve_secp256k1);
-  ecc_pub_key_t pub_key = prv_key.pub();
-
   dylog_disable_scope_t no_log;
-  EXPECT_CB_ASSERT(pub_key.to_der(), "pub_to_der is not supported");
+
+  ecc_prv_key_t p256_key;
+  p256_key.generate(curve_p256);
+  ecc_pub_key_t p256_pub = p256_key.pub();
+  EXPECT_CB_ASSERT(p256_pub.to_der(), "pub_to_der is not supported");
+  EXPECT_CB_ASSERT(p256_key.to_der(), "prv_to_der is not supported");
+
+  const ecc_point_t p256_a = bn_t(3) * curve_p256.generator();
+  const ecc_point_t p256_b = bn_t(5) * curve_p256.generator();
+  EXPECT_CB_ASSERT(ecc_point_t::add_consttime(p256_a, p256_b), "OpenSSL addition is not constant-time");
+
+  ecc_prv_key_t secp_key;
+  secp_key.generate(curve_secp256k1);
+  ecc_pub_key_t secp_pub = secp_key.pub();
+  EXPECT_CB_ASSERT(secp_pub.to_der(), "pub_to_der is not supported");
+  EXPECT_CB_ASSERT(secp_key.to_der(), "prv_to_der is not supported");
 }
 
 TEST_F(ECC, SigningScheme2) {

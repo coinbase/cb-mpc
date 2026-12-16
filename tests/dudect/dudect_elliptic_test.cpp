@@ -127,7 +127,7 @@ static void run_dudect_leakage_test(dudect_state_t expected_state, uint16_t base
     G = curve.generator();
     q = curve.order();
     secret_scalar_bitlen = baseline_bitlen;
-    small_q = mod_t(bn_t::generate_prime(baseline_bitlen, true), /* multiplicative_dense */ true);
+    small_q = mod_t(bn_t::generate_prime(baseline_bitlen, true));
     P = curve.mul_to_generator(rand_min_bitlen(q, secret_scalar_bitlen));
     base_bn = rand_min_bitlen(small_q, secret_scalar_bitlen);
     ecc_pt_base_a = curve.mul_to_generator(rand_min_bitlen(small_q, secret_scalar_bitlen));

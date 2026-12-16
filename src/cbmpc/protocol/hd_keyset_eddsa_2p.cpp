@@ -94,6 +94,11 @@ error_t key_share_eddsa_hdmpc_2p_t::derive_keys(job_2p_t& job, const key_share_e
   // The begining of this function is the same as its ecdsa counterpart.
   error_t rv = UNINITIALIZED_ERROR;
 
+  // `non_hard_derive` implements only BIP32 non-hardened (public) steps; reject hardened indices up front,
+  // before any messages are exchanged.
+  if (bip32_path_t::has_hardened_index(non_hardened_paths))
+    return coinbase::error(E_BADARG, "hardened index in non_hardened_paths");
+
   if (sid.empty()) {
     if (rv = generate_sid_fixed_2p(job, party_t::p2, sid)) return rv;
   }
@@ -147,7 +152,7 @@ error_t key_share_eddsa_hdmpc_2p_t::derive_keys(job_2p_t& job, const key_share_e
   int n_hd_paths = (int)non_hardened_paths.size();
   derived_keys.resize(n_hd_paths);
 
-  ecc_point_t delta_G = CBMPC_EVAL_VARTIME(delta * G);
+  ecc_point_t delta_G = delta * G;
   ecc_point_t Q_derived = CBMPC_EVAL_VARTIME(Q + delta_G);
   std::vector<bn_t> non_hard_delta = non_hard_derive(Q_derived, chain_code, non_hardened_paths);
   std::vector<bn_t> derived_xs(n_hd_paths);
@@ -157,7 +162,7 @@ error_t key_share_eddsa_hdmpc_2p_t::derive_keys(job_2p_t& job, const key_share_e
   for (int i = 0; i < n_hd_paths; i++) {
     derived_keys[i].role = party_t(key.party_index);
     derived_keys[i].curve = curve;
-    ecc_point_t non_hard_delta_G = CBMPC_EVAL_VARTIME(non_hard_delta[i] * G);
+    ecc_point_t non_hard_delta_G = non_hard_delta[i] * G;
     derived_keys[i].Q = Q_derived + non_hard_delta_G;
     if (job.get_party() == party_t::p1)
       MODULO(q) derived_keys[i].x_share = x_share + delta + non_hard_delta[i];

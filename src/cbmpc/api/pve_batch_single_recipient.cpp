@@ -46,6 +46,9 @@ static error_t parse_batch_ciphertext(mem_t ciphertext, pve_batch_ciphertext_blo
 
 error_t encrypt_batch(const base_pke_i& base_pke, curve_id curve, mem_t ek, mem_t label, const std::vector<mem_t>& xs,
                       buf_t& out_ciphertext) {
+  if (xs.empty()) return coinbase::error(E_BADARG, "batch_count must be positive");
+  if (xs.size() > static_cast<size_t>(coinbase::mpc::ec_pve_batch_t::MAX_BATCH_COUNT))
+    return coinbase::error(E_RANGE, "batch too large");
   if (const error_t rv =
           coinbase::api::detail::validate_mem_arg_max_size(ek, "ek", coinbase::api::detail::MAX_OPAQUE_BLOB_SIZE))
     return rv;
@@ -55,10 +58,6 @@ error_t encrypt_batch(const base_pke_i& base_pke, curve_id curve, mem_t ek, mem_
 
   const auto icurve = to_internal_curve(curve);
   if (!icurve.valid()) return coinbase::error(E_BADARG, "unsupported curve");
-
-  if (xs.empty()) return coinbase::error(E_BADARG, "batch_count must be positive");
-  if (xs.size() > static_cast<size_t>(coinbase::mpc::ec_pve_batch_t::MAX_BATCH_COUNT))
-    return coinbase::error(E_RANGE, "batch too large");
 
   // Defensive check: avoid large attacker-controlled allocations when converting `xs[i]` into bignums.
   const int max_x_size = icurve.order().get_bin_size();
@@ -93,6 +92,9 @@ error_t encrypt_batch(curve_id curve, mem_t ek, mem_t label, const std::vector<m
 
 error_t verify_batch(const base_pke_i& base_pke, curve_id curve, mem_t ek, mem_t ciphertext,
                      const std::vector<mem_t>& Qs_compressed, mem_t label) {
+  if (Qs_compressed.empty()) return coinbase::error(E_BADARG, "batch_count must be positive");
+  if (Qs_compressed.size() > static_cast<size_t>(coinbase::mpc::ec_pve_batch_t::MAX_BATCH_COUNT))
+    return coinbase::error(E_RANGE, "batch too large");
   if (const error_t rv =
           coinbase::api::detail::validate_mem_arg_max_size(ek, "ek", coinbase::api::detail::MAX_OPAQUE_BLOB_SIZE))
     return rv;
@@ -105,6 +107,10 @@ error_t verify_batch(const base_pke_i& base_pke, curve_id curve, mem_t ek, mem_t
 
   const auto icurve = to_internal_curve(curve);
   if (!icurve.valid()) return coinbase::error(E_BADARG, "unsupported curve");
+  // Match the C API's compressed-point resource bound before decoding any points.
+  if (const error_t rv = coinbase::api::detail::validate_mem_vec_arg_max_size(Qs_compressed, "Qs_compressed",
+                                                                              icurve.compressed_point_bin_size()))
+    return rv;
 
   pve_batch_ciphertext_blob_v1_t blob;
   if (rv = parse_batch_ciphertext(ciphertext, blob)) return rv;

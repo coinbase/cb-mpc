@@ -125,6 +125,7 @@ cbmpc_error_t cbmpc_tdh2_dkg_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curv
     if (vjob) return vjob;
     const auto vsid = validate_cmem(sid_in);
     if (vsid) return vsid;
+    if (sid_in.size != 0) return E_BADARG;
     if (!access_structure) return E_BADARG;
 
     coinbase::api::curve_id curve_cpp;
@@ -144,7 +145,7 @@ cbmpc_error_t cbmpc_tdh2_dkg_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curv
     coinbase::buf_t pk;
     std::vector<coinbase::buf_t> pub_shares;
     coinbase::buf_t priv_share;
-    coinbase::buf_t sid(view_cmem(sid_in));
+    coinbase::buf_t sid;
 
     const coinbase::error_t rv =
         coinbase::api::tdh2::dkg_ac(job_ctx.job, curve_cpp, sid, ac_cpp, quorum_cpp, pk, pub_shares, priv_share);

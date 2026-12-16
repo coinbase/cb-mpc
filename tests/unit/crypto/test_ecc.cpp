@@ -16,7 +16,7 @@ TEST(CryptoECC, ExpOnCurve) {
                             coinbase::crypto::curve_secp256k1, coinbase::crypto::curve_ed25519}) {
     bn_t p, a, b;
     curve.get_params(p, a, b);
-    mod_t mod_p = mod_t(p, /* multiplicative_dense */ true);
+    mod_t mod_p = mod_t(p);
 
     ecc_point_t Q;
     ecc_point_t G = curve.generator();
@@ -42,6 +42,23 @@ TEST(CryptoECC, ExpOnCurve) {
 
       EXPECT_EQ(lhs, rhs);
     }
+  }
+}
+
+TEST(CryptoECC, MulAddReducesUnreducedScalars) {
+  // ed25519 point multiplication intentionally requires scalars in [0, q), so it is not covered here.
+  for (const auto& curve : {coinbase::crypto::curve_p256, coinbase::crypto::curve_secp256k1}) {
+    SCOPED_TRACE(curve.get_name());
+    const mod_t& q = curve.order();
+    const bn_t qv = q.value();
+    const ecc_point_t P = bn_t(11) * curve.generator();
+    const ecc_point_t expected = bn_t(5) * curve.generator() + bn_t(7) * P;
+    // qv + 5 stays within 256 bits (single-subtraction range); 3q + 7 needs full reduction.
+    const bn_t n = qv + 5;
+    const bn_t m = qv * 3 + 7;
+    EXPECT_EQ(curve.mul_add(n, P, m), expected);
+    crypto::vartime_scope_t vartime_scope;
+    EXPECT_EQ(curve.mul_add(n, P, m), expected);
   }
 }
 

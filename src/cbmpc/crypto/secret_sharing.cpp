@@ -117,7 +117,45 @@ void node_t::convert_node(coinbase::converter_t& c, int level) {
   }
 }
 
+void node_t::convert_node(coinbase::converter_t& c, int level) const {
+  if (!c.is_write()) {
+    c.set_error();
+    return;
+  }
+  if (level > MAX_AC_TREE_LEVEL) {
+    c.set_error();
+    return;
+  }
+
+  int temp = int(type);
+  pname_t name_copy = name;
+  int threshold_copy = threshold;
+  c.convert(temp, name_copy, threshold_copy);
+
+  uint32_t n = get_n();
+  c.convert_len(n);
+
+  for (const node_t* child : children) {
+    child->convert_node(c, level + 1);
+    if (c.is_error()) break;
+  }
+}
+
 // ac stands for access structure
+void ac_t::convert(coinbase::converter_t& c) {
+  if (!c.is_write()) {
+    c.set_error();
+    return;
+  }
+
+  bool exists = root != nullptr;
+  c.convert(exists);
+  if (!exists) return;
+
+  c.convert(curve);
+  root->convert_node(c, 1);
+}
+
 void ac_owned_t::convert(coinbase::converter_t& c)  // static
 {
   bool exists = (root != nullptr);
@@ -241,6 +279,20 @@ std::set<pname_t> node_t::list_leaf_names() const {
   return list;
 }
 
+static void leaves_count_recursive(const node_t* node, int& count) {
+  if (node->type == node_e::LEAF) {
+    count += 1;
+  } else {
+    for (const node_t* child : node->children) leaves_count_recursive(child, count);
+  }
+}
+
+int node_t::leaves_count() const {
+  int count = 0;
+  leaves_count_recursive(this, count);
+  return count;
+}
+
 bool node_t::enough_for_quorum(const std::set<pname_t>& names) const {
   int count = 0;
 
@@ -350,8 +402,8 @@ error_t ac_t::verify_share_against_ancestors_pub_data(const ecc_point_t& Q, cons
                                                       const pname_t& leaf) const {
   if (!curve.valid()) return coinbase::error(E_BADARG, "missing curve");
   if (Q.get_curve() != curve) return coinbase::error(E_BADARG, "curve mismatch");
-  auto node = find(leaf);
-  if (node == nullptr || node->type != node_e::LEAF) return coinbase::error(E_NOT_FOUND);
+  auto node = find_leaf(leaf);
+  if (!node) return coinbase::error(E_NOT_FOUND);
 
   ecc_point_t expected_pub_share = si * curve.generator();
   const node_t* child = nullptr;
@@ -545,6 +597,7 @@ static error_t reconstruct_exponent_recursive(const node_t* node, const ac_pub_s
         return coinbase::error(E_INSUFFICIENT, "missing share for threshold node " + name);
       }
 
+      vartime_scope_t vartime_scope;
       P = lagrange_interpolate_exponent(0, node_shares, pids);
     } break;
 
@@ -584,6 +637,254 @@ std::set<const node_t*> ac_t::list_pub_data_nodes() const {
   std::set<const node_t*> nodes;
   list_pub_data_nodes_recursive(root, nodes);
   return nodes;
+}
+
+static error_t verify_recursive(const node_t* node, const ac_pub_shares_t& shares, ecc_point_t& P) {
+  error_t rv = UNINITIALIZED_ERROR;
+  int n = node->get_n();
+  const pname_t& name = node->name;
+
+  switch (node->type) {
+    case node_e::LEAF: {
+      const auto& [found, share] = lookup(shares, name);
+      if (!found) {
+        return coinbase::error(E_INSUFFICIENT, "missing share for leaf node " + name);
+      }
+      P = *share;
+    } break;
+
+    case node_e::OR:
+      if (n < 1) return coinbase::error(E_BADARG);
+      if (rv = verify_recursive(node->children[0], shares, P)) return rv;
+      for (int i = 1; i < n; i++) {
+        ecc_point_t Pi;
+        if (rv = verify_recursive(node->children[i], shares, Pi)) return rv;
+        if (P != Pi) return coinbase::error(E_CRYPTO);
+      }
+      break;
+
+    case node_e::AND:
+      if (n < 1) return coinbase::error(E_BADARG);
+      if (rv = verify_recursive(node->children[0], shares, P)) return rv;
+      for (int i = 1; i < n; i++) {
+        ecc_point_t Pi;
+        if (rv = verify_recursive(node->children[i], shares, Pi)) return rv;
+        P += Pi;
+      }
+      break;
+
+    case node_e::THRESHOLD: {
+      int t = node->threshold;
+      if (t < 1 || t > n) return coinbase::error(E_BADARG);
+      std::vector<ecc_point_t> Pi(n);
+      for (int i = 0; i < n; i++) {
+        if (rv = verify_recursive(node->children[i], shares, Pi[i])) return rv;
+      }
+      std::vector<bn_t> pids(t);
+      std::vector<ecc_point_t> quorum(t);
+      for (int j = 0; j < t; j++) {
+        pids[j] = node->children[j]->get_pid();
+        quorum[j] = Pi[j];
+      }
+      vartime_scope_t vartime_scope;
+      P = lagrange_interpolate_exponent(0, quorum, pids);
+      for (int j = t; j < n; j++) {
+        if (Pi[j] != lagrange_interpolate_exponent(node->children[j]->get_pid(), quorum, pids))
+          return coinbase::error(E_CRYPTO);
+      }
+    } break;
+
+    case node_e::NONE: {
+      return coinbase::error(E_CRYPTO);
+    } break;
+  }
+
+  return SUCCESS;
+}
+
+error_t ac_t::verify(const ecc_point_t& P, const ac_pub_shares_t& shares) const {
+  error_t rv = UNINITIALIZED_ERROR;
+
+  if (!root) return coinbase::error(E_BADARG, "missing root");
+  if (!curve.valid()) return coinbase::error(E_BADARG, "missing curve");
+  if (rv = curve.check(P)) return rv;
+
+  for (const auto& [name, share] : shares) {
+    rv = curve.check(share);
+    if (rv) return coinbase::error(rv, "invalid share point for " + name);
+  }
+
+  ecc_point_t P_tag;
+  rv = verify_recursive(root, shares, P_tag);
+  if (rv) return rv;
+
+  if (P_tag != P) return coinbase::error(E_CRYPTO);
+  return SUCCESS;
+}
+
+error_t validate_compact_pub_points(const ecurve_t& curve, const ac_compact_pub_t& compact_pub) {
+  error_t rv = UNINITIALIZED_ERROR;
+  if (!curve.valid()) return coinbase::error(E_BADARG, "missing curve");
+
+  for (const auto& [name, point] : compact_pub.nodes) {
+    if (rv = curve.check(point)) return coinbase::error(rv, "invalid compact node point for " + name);
+  }
+  for (const auto& [name, coefficients] : compact_pub.coeffs) {
+    for (const auto& point : coefficients) {
+      if (rv = curve.check(point)) return coinbase::error(rv, "invalid compact coefficient point for " + name);
+    }
+  }
+  return SUCCESS;
+}
+
+static void get_compact_domain_recursive(const node_t* node, compact_domain_t& compact_domain) {
+  switch (node->type) {
+    case node_e::AND:
+      for (const node_t* child : node->children) compact_domain.nodes.insert(child->name);
+      break;
+
+    case node_e::THRESHOLD:
+      compact_domain.coeff_max[node->name] = node->threshold - 1;  // u
+      break;
+
+    default:
+      break;
+  }
+  for (const node_t* child : node->children) get_compact_domain_recursive(child, compact_domain);
+}
+
+compact_domain_t ac_t::get_compact_domain() const {
+  cb_assert(root);
+
+  compact_domain_t compact_domain;
+  compact_domain.nodes.insert("");  // root name
+
+  get_compact_domain_recursive(root, compact_domain);
+  return compact_domain;
+}
+
+static void share_recursive_compact(const mod_t& q, const ecc_point_t& G, const node_t* node, const bn_t& a,
+                                    ac_compact_priv_t& compact_priv_shares, ac_compact_pub_t& compact_pub_shares,
+                                    ac_share_state_t& state, drbg_aes_ctr_t* drbg) {
+  auto sorted_children = node->get_sorted_children();
+  int n = int(sorted_children.size());
+
+  state[node->name] = a;
+  if (!node->parent || node->parent->type == node_e::AND) {
+    compact_priv_shares.nodes[node->name] = a;
+    compact_pub_shares.nodes[node->name] = a * G;
+  }
+
+  switch (node->type) {
+    case node_e::OR: {
+      for (int i = 0; i < n; i++)
+        share_recursive_compact(q, G, sorted_children[i], a, compact_priv_shares, compact_pub_shares, state, drbg);
+    } break;
+
+    case node_e::AND: {
+      std::vector<bn_t> children_a = share_and(q, a, n, drbg);
+      for (int i = 0; i < n; i++)
+        share_recursive_compact(q, G, sorted_children[i], children_a[i], compact_priv_shares, compact_pub_shares, state,
+                                drbg);
+    } break;
+
+    case node_e::THRESHOLD: {
+      std::vector<bn_t> pids(n);
+      for (int i = 0; i < n; i++) pids[i] = sorted_children[i]->get_pid();
+      auto [children_a, b] = share_threshold(q, a, node->threshold, n, pids, drbg);
+
+      compact_priv_shares.coeffs[node->name].assign(b.begin() + 1, b.end());
+      auto& B = compact_pub_shares.coeffs[node->name];
+      B.resize(b.size() - 1);
+      for (size_t u = 1; u < b.size(); u++) B[u - 1] = b[u] * G;
+
+      for (int i = 0; i < n; i++)
+        share_recursive_compact(q, G, sorted_children[i], children_a[i], compact_priv_shares, compact_pub_shares, state,
+                                drbg);
+    } break;
+
+    default:;  // nothing to do for LEAF nodes
+  }
+}
+
+void ac_t::share_compact(const bn_t& x, ac_compact_priv_t& compact_priv_shares, ac_compact_pub_t& compact_pub_shares,
+                         ac_share_state_t& state, drbg_aes_ctr_t* drbg) const {
+  cb_assert(root);
+  cb_assert(curve);
+  const mod_t& q = curve.order();
+  const ecc_generator_point_t& G = curve.generator();
+
+  compact_priv_shares.clear();
+  compact_pub_shares.clear();
+  state.clear();
+
+  share_recursive_compact(q, G, root, x, compact_priv_shares, compact_pub_shares, state, drbg);
+}
+
+static error_t derive_public_leaf_share(const node_t* root, const pname_t& leaf_name, const ac_compact_pub_t& shares,
+                                        ecc_point_t& out) {
+  if (!root) return coinbase::error(E_BADARG, "missing root");
+  const node_t* node = root->find(leaf_name);
+  if (!node) return coinbase::error(E_NOT_FOUND);
+  if (node->type != node_e::LEAF) return coinbase::error(E_BADARG);
+
+  std::vector<const node_t*> stack;
+  while (!has(shares.nodes, node->name)) {
+    if (!node->parent) return coinbase::error(E_CRYPTO, "missing compact node key");
+    stack.push_back(node);
+    node = node->parent;
+  }
+
+  ecc_point_t value = shares.nodes.at(node->name);
+
+  while (!stack.empty()) {
+    const node_t* child = stack.back();
+    stack.pop_back();
+
+    const node_t* father = child->parent;
+    cb_assert(father);
+    if (father->type == node_e::OR) {
+      continue;
+    }
+
+    if (father->type == node_e::THRESHOLD) {
+      auto [found, coeff] = lookup(shares.coeffs, father->name);
+      if (!found) return coinbase::error(E_NOT_FOUND, "missing compact coeffs");
+      std::vector<ecc_point_t> poly;
+      poly.reserve(1 + coeff->size());
+      poly.push_back(value);
+      poly.insert(poly.end(), coeff->begin(), coeff->end());
+
+      vartime_scope_t vartime_scope;
+      value = horner_poly(poly, child->get_pid());
+      continue;
+    }
+
+    return coinbase::error(E_CRYPTO, "unexpected parent type on compact leaf path");
+  }
+
+  out = value;
+  return SUCCESS;
+}
+
+error_t ac_t::get_public_leaf_share(const pname_t& leaf_name, const ac_compact_pub_t& ac_compact_pub_shares,
+                                    ecc_point_t& A) const {
+  cb_assert(curve);
+  return derive_public_leaf_share(root, leaf_name, ac_compact_pub_shares, A);
+}
+
+bool compact_domain_t::match_compact_pub(const ac_compact_pub_t& compact_pub) const {
+  if (compact_pub.nodes.size() != nodes.size()) return false;
+  for (const auto& name : nodes) {
+    if (!has(compact_pub.nodes, name)) return false;
+  }
+  if (compact_pub.coeffs.size() != coeff_max.size()) return false;
+  for (const auto& [name, max_u] : coeff_max) {
+    const auto [found, coeff] = lookup(compact_pub.coeffs, name);
+    if (!found) return false;
+    if (int(coeff->size()) != max_u) return false;
+  }
+  return true;
 }
 
 }  // namespace coinbase::crypto::ss

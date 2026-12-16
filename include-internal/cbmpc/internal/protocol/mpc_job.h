@@ -24,6 +24,10 @@ class party_set_t {
   void remove(int party_index) { peers &= ~mask_of_party(party_index); }
   static party_set_t all() { return party_set_t(0xffffffffffffffff); }
   static party_set_t empty() { return party_set_t(0); }
+  bool is_subset_of(const party_set_t& s) const { return (s.peers | peers) == s.peers; }
+  int count() const { return __builtin_popcountll(peers); }
+  void convert(coinbase::converter_t& c) { c.convert(peers); }
+
   uint64_t peers;
 
  private:
@@ -175,13 +179,18 @@ class job_mp_t {
   coinbase::api::data_transport_i* transport_raw = nullptr;
 
  public:
+  // Internal/full API preconditions:
+  // - pnames contains between 2 and 64 entries.
+  // - index refers to an entry in pnames.
+  // - party names are non-empty and distinct.
+  // Public API wrappers validate these conditions before constructing an internal job.
   job_mp_t(int index, std::vector<crypto::pname_t> pnames,
            std::shared_ptr<coinbase::api::data_transport_i> tptr = nullptr)
       : party_index(index),
         n_parties(pnames.size()),
         transport_ptr(std::move(tptr)),
         transport_raw(transport_ptr.get()) {
-    if (party_index < 0 || party_index >= n_parties) coinbase::error(E_BADARG, "invalid party_index");
+    cb_assert(party_index >= 0 && party_index < n_parties && "party_index must refer to an entry in pnames");
     this->names = pnames;
     for (const auto& name : pnames) {
       pids.push_back(crypto::pid_from_name(name));
@@ -230,6 +239,9 @@ class job_mp_t {
   const crypto::pname_t& get_name() const { return names[get_party_idx()]; }
   const crypto::pname_t& get_name(party_idx_t index) const { return names[index]; }
   const std::vector<crypto::pname_t>& get_names() const { return names; }
+  party_set_t make_subset(const std::set<crypto::pname_t>& subset_names) const;
+  std::set<crypto::pname_t> get_subset_names(party_set_t subset) const;
+  std::vector<crypto::mpc_pid_t> get_subset_pids(party_set_t subset) const;
 
   /* MPC messaging */
 

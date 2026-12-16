@@ -22,6 +22,7 @@ using coinbase::api::detail::to_internal_job;
 using coinbase::api::detail::to_internal_party;
 using coinbase::api::detail::validate_job_2p;
 using coinbase::api::detail::validate_no_duplicate_bip32_paths;
+using coinbase::api::detail::validate_non_hardened_bip32_paths;
 
 // Mirror of the `coinbase::api::ecdsa_2p` key blob format (see `src/cbmpc/api/ecdsa2pc.cpp`).
 constexpr uint32_t ecdsa2pc_key_blob_version_v1 = 1;
@@ -129,6 +130,7 @@ static error_t serialize_keyset_blob(const coinbase::mpc::key_share_ecdsa_hdmpc_
 }  // namespace
 
 error_t dkg(const coinbase::api::job_2p_t& job, curve_id curve, buf_t& keyset_blob) {
+  keyset_blob.free();
   if (const error_t rv = validate_job_2p(job)) return rv;
   if (curve == curve_id::ed25519) return coinbase::error(E_BADARG, "unsupported curve");
   const auto icurve = to_internal_curve(curve);
@@ -144,6 +146,8 @@ error_t dkg(const coinbase::api::job_2p_t& job, curve_id curve, buf_t& keyset_bl
 }
 
 error_t refresh(const coinbase::api::job_2p_t& job, mem_t keyset_blob, buf_t& new_keyset_blob) {
+  // In-place refresh (new_keyset_blob aliases keyset_blob) must keep the old share on failure.
+  if (!coinbase::api::detail::memory_ranges_overlap(keyset_blob, new_keyset_blob)) new_keyset_blob.free();
   if (const error_t rv = validate_job_2p(job)) return rv;
   if (const error_t rv = coinbase::api::detail::validate_mem_arg_max_size(keyset_blob, "keyset_blob",
                                                                           coinbase::api::detail::MAX_OPAQUE_BLOB_SIZE))
@@ -162,12 +166,22 @@ error_t refresh(const coinbase::api::job_2p_t& job, mem_t keyset_blob, buf_t& ne
   rv = coinbase::mpc::key_share_ecdsa_hdmpc_2p_t::refresh(mpc_job, keyset, new_keyset);
   if (rv) return rv;
 
-  return serialize_keyset_blob(new_keyset, new_keyset_blob);
+  buf_t out;
+  rv = serialize_keyset_blob(new_keyset, out);
+  if (rv) return rv;
+  new_keyset_blob = std::move(out);
+  return SUCCESS;
 }
 
 error_t derive_ecdsa_2p_keys(const coinbase::api::job_2p_t& job, mem_t keyset_blob, const bip32_path_t& hardened_path,
                              const std::vector<bip32_path_t>& non_hardened_paths, buf_t& sid,
                              std::vector<buf_t>& out_ecdsa_2p_key_blobs) {
+  // Clear first so that no failure path leaves key blobs from a previous call in a reused vector, unless
+  // keyset_blob lives inside that vector: then leave it untouched until success so it is never freed early.
+  bool keyset_in_output = false;
+  for (const auto& b : out_ecdsa_2p_key_blobs)
+    keyset_in_output = keyset_in_output || coinbase::api::detail::memory_ranges_overlap(keyset_blob, b);
+  if (!keyset_in_output) out_ecdsa_2p_key_blobs.clear();
   if (const error_t rv = validate_job_2p(job)) return rv;
   if (const error_t rv = coinbase::api::detail::validate_mem_arg_max_size(keyset_blob, "keyset_blob",
                                                                           coinbase::api::detail::MAX_OPAQUE_BLOB_SIZE))
@@ -183,6 +197,9 @@ error_t derive_ecdsa_2p_keys(const coinbase::api::job_2p_t& job, mem_t keyset_bl
   rv = validate_no_duplicate_bip32_paths(non_hardened_paths);
   if (rv) return rv;
 
+  rv = validate_non_hardened_bip32_paths(non_hardened_paths);
+  if (rv) return rv;
+
   coinbase::mpc::job_2p_t mpc_job = to_internal_job(job);
 
   const coinbase::mpc::bip32_path_t hardened_path_internal = to_internal_bip32_path(hardened_path);
@@ -193,19 +210,13 @@ error_t derive_ecdsa_2p_keys(const coinbase::api::job_2p_t& job, mem_t keyset_bl
   std::vector<coinbase::mpc::ecdsa2pc::key_t> derived_keys(non_hardened_paths.size());
   rv = coinbase::mpc::key_share_ecdsa_hdmpc_2p_t::derive_keys(mpc_job, keyset, hardened_path_internal,
                                                               non_hardened_paths_internal, sid, derived_keys);
-  if (rv) {
-    out_ecdsa_2p_key_blobs.clear();
-    return rv;
-  }
+  if (rv) return rv;
 
   std::vector<buf_t> blobs;
   blobs.resize(derived_keys.size());
   for (size_t i = 0; i < derived_keys.size(); i++) {
     rv = serialize_ecdsa2pc_key_blob(derived_keys[i], blobs[i]);
-    if (rv) {
-      out_ecdsa_2p_key_blobs.clear();
-      return rv;
-    }
+    if (rv) return rv;
   }
 
   out_ecdsa_2p_key_blobs = std::move(blobs);

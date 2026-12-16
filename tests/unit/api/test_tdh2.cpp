@@ -96,7 +96,7 @@ static void exercise_dkg_round_trip(curve_id curve) {
   EXPECT_NE(coinbase::api::tdh2::verify(public_keys[0], ciphertext, wrong_label), SUCCESS);
 }
 
-static void exercise_dkg_ac_round_trip(curve_id curve) {
+static void exercise_dkg_ac_round_trip(curve_id curve, bool prepopulate_sid) {
   constexpr int n = 3;
 
   std::vector<std::shared_ptr<mpc_net_context_t>> peers;
@@ -121,6 +121,10 @@ static void exercise_dkg_ac_round_trip(curve_id curve) {
   std::vector<std::vector<buf_t>> public_shares(n);
   std::vector<buf_t> private_shares(n);
   std::vector<buf_t> sids(n);
+  const buf_t sid_sentinel(mem_t("caller-supplied-sid"));
+  if (prepopulate_sid) {
+    for (auto& sid : sids) sid = sid_sentinel;
+  }
   std::vector<error_t> rvs;
 
   run_mp(
@@ -133,6 +137,8 @@ static void exercise_dkg_ac_round_trip(curve_id curve) {
       },
       rvs);
   for (auto rv : rvs) ASSERT_EQ(rv, SUCCESS);
+  ASSERT_FALSE(sids[0].empty());
+  if (prepopulate_sid) EXPECT_NE(sids[0], sid_sentinel);
   for (int i = 1; i < n; i++) {
     EXPECT_EQ(public_keys[0], public_keys[static_cast<size_t>(i)]);
     EXPECT_EQ(public_shares[0], public_shares[static_cast<size_t>(i)]);
@@ -180,8 +186,13 @@ static void exercise_dkg_ac_round_trip(curve_id curve) {
 TEST(ApiTdh2, RoundTripEncryptDecrypt) {
   exercise_dkg_round_trip(coinbase::api::curve_id::secp256k1);
   exercise_dkg_round_trip(coinbase::api::curve_id::p256);
-  exercise_dkg_ac_round_trip(coinbase::api::curve_id::secp256k1);
-  exercise_dkg_ac_round_trip(coinbase::api::curve_id::p256);
+  exercise_dkg_ac_round_trip(coinbase::api::curve_id::secp256k1, false);
+  exercise_dkg_ac_round_trip(coinbase::api::curve_id::p256, false);
+}
+
+TEST(ApiTdh2, AccessStructureDkgDiscardsCallerSid) {
+  exercise_dkg_ac_round_trip(coinbase::api::curve_id::secp256k1, true);
+  exercise_dkg_ac_round_trip(coinbase::api::curve_id::p256, true);
 }
 
 TEST(ApiTdh2, InvalidCurveRejected) {

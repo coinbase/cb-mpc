@@ -14,9 +14,7 @@ class ec_pve_batch_t {
   }
 
   const static int kappa = SEC_P_COM;
-  // Upper bound to prevent integer-overflow and unbounded memory allocation when `n` is untrusted.
-  // This is a defensive limit; callers should treat any larger batch as invalid input.
-  static constexpr int MAX_BATCH_COUNT = 100000;
+  static constexpr int MAX_BATCH_COUNT = coinbase::converter_t::MAX_CONTAINER_ELEMENTS;
   // We assume the base encryption scheme requires 32 bytes of randomness. If it needs more, it can be changed to use
   // DRBG with 32 bytes of randomness as the seed.
   const static int rho_size = 32;

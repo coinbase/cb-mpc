@@ -307,7 +307,7 @@ void buf_t::convert(converter_t& converter) {
   converter.convert_len(value_size);
 
   if (converter.is_write()) {
-    if (!converter.is_calc_size()) memmove(converter.current(), data(), value_size);
+    if (!converter.is_calc_size()) converter.write_bytes(data(), value_size);
   } else {
     if (int(value_size) < 0) {
       converter.set_error();
@@ -334,7 +334,7 @@ void buf_t::convert_fixed_size(coinbase::converter_t& converter, int fixed_size)
   if (converter.is_write()) {
     if (!converter.is_calc_size()) {
       cb_assert(size() == fixed_size);
-      memmove(converter.current(), data(), fixed_size);
+      converter.write_bytes(data(), fixed_size);
     }
   } else {
     if (converter.is_error() || !converter.at_least(fixed_size)) {
@@ -348,7 +348,7 @@ void buf_t::convert_fixed_size(coinbase::converter_t& converter, int fixed_size)
 
 void buf_t::convert_last(converter_t& converter) {
   if (converter.is_write()) {
-    if (!converter.is_calc_size()) memmove(converter.current(), data(), size());
+    if (!converter.is_calc_size()) converter.write_bytes(data(), size());
   } else {
     if (converter.is_error()) return;
     const int s = converter.get_size() - converter.get_offset();
@@ -533,7 +533,7 @@ void bits_t::convert(converter_t& converter) {
   if (converter.is_write()) {
     if (size && !converter.is_calc_size()) {
       bzero_unused();
-      memmove(converter.current(), data, size);
+      converter.write_bytes(byte_ptr(data), size);
     }
   } else {
     if (!converter.at_least(size)) {

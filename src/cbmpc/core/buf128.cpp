@@ -65,7 +65,7 @@ u128_t u128_not(u128_t x) { return u128_make(~u128_lo(x), ~u128_hi(x)); }
 
 void u128_convert(coinbase::converter_t& converter, u128_t& x) {
   if (converter.is_write()) {
-    if (!converter.is_calc_size()) u128_save(converter.current(), x);
+    if (!converter.is_calc_size()) u128_save(converter.reserve(16), x);
   } else {
     if (converter.is_error() || !converter.at_least(16)) {
       converter.set_error();
@@ -144,7 +144,7 @@ buf128_t& buf128_t::operator&=(const buf128_t& src) { return *this = *this & src
 
 void buf128_t::convert(coinbase::converter_t& converter) {
   if (converter.is_write()) {
-    if (!converter.is_calc_size()) save(converter.current());
+    if (!converter.is_calc_size()) save(converter.reserve(16));
   } else {
     if (converter.is_error() || !converter.at_least(16)) {
       converter.set_error();

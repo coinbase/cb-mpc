@@ -41,6 +41,23 @@ class PVEAC : public testutils::TestAC {
   }
 };
 
+TEST_F(PVEAC, RejectsOversizedBatchBeforeProtocolWork) {
+  ss::ac_t ac(test_root);
+  ec_pve_ac_t pve;
+  std::vector<bn_t> xs(coinbase::converter_t::MAX_CONTAINER_ELEMENTS + 1);
+  std::vector<ecc_point_t> points(xs.size());
+  dylog_disable_scope_t no_log_err;
+  EXPECT_EQ(pve.encrypt(pve_base_pke_ecies(), ac, {}, mem_t(), curve, xs), E_RANGE);
+  EXPECT_EQ(pve.verify(pve_base_pke_ecies(), ac, {}, points, mem_t()), E_RANGE);
+}
+
+TEST_F(PVEAC, RejectsEmptyBatchBeforeProtocolWork) {
+  ss::ac_t ac(test_root);
+  ec_pve_ac_t pve;
+  dylog_disable_scope_t no_log_err;
+  EXPECT_EQ(pve.encrypt(pve_base_pke_ecies(), ac, {}, mem_t(), curve, {}), E_BADARG);
+}
+
 TEST_F(PVEAC, ECC) {
   error_t rv = UNINITIALIZED_ERROR;
   ss::ac_t ac(test_root);

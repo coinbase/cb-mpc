@@ -209,16 +209,6 @@ TEST(BaseTest, DrbgNon32ByteSeedAndBoundedSamplersAreDeterministic) {
   EXPECT_EQ(mod_bounded1, mod_bounded2);
   EXPECT_TRUE(mod_bounded1 >= 0);
   EXPECT_TRUE(mod_bounded1 < q.value());
-
-  const bn256_t near_2_256_1 = drbg1.gen_bn256(q);
-  const bn256_t near_2_256_2 = drbg2.gen_bn256(q);
-  EXPECT_EQ(near_2_256_1, near_2_256_2);
-
-  const mod_t slow_mod(bn_t::from_hex("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed"), true);
-  const bn256_t reduced1 = drbg1.gen_bn256(slow_mod);
-  const bn256_t reduced2 = drbg2.gen_bn256(slow_mod);
-  EXPECT_EQ(reduced1, reduced2);
-  EXPECT_TRUE(bn_t(reduced1) < slow_mod.value());
 }
 
 TEST(BaseTest, AesCtrInitOverloadsMatchStaticEncrypt) {

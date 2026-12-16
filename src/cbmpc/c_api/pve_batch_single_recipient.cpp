@@ -4,7 +4,9 @@
 #include <cbmpc/c_api/pve_batch_single_recipient.h>
 #include <cbmpc/core/buf.h>
 #include <cbmpc/core/error.h>
+#include <cbmpc/internal/core/convert.h>
 
+#include "../api/curve_util.h"
 #include "pve_internal.h"
 #include "util.h"
 
@@ -26,13 +28,16 @@ cbmpc_error_t cbmpc_pve_batch_encrypt(const cbmpc_pve_base_pke_t* base_pke, cbmp
     const auto vl = validate_cmem(label);
     if (vl) return vl;
 
-    std::vector<coinbase::mem_t> xs_cpp;
-    const auto vxs = view_cmems(xs, xs_cpp);
-    if (vxs) return vxs;
-
     coinbase::api::curve_id curve_cpp;
     const auto cconv = to_cpp_curve(curve, curve_cpp);
     if (cconv) return cconv;
+    const auto icurve = coinbase::api::detail::to_internal_curve(curve_cpp);
+    if (!icurve.valid()) return E_BADARG;
+
+    std::vector<coinbase::mem_t> xs_cpp;
+    const auto vxs =
+        view_cmems(xs, xs_cpp, coinbase::converter_t::MAX_CONTAINER_ELEMENTS, icurve.order().get_bin_size());
+    if (vxs) return vxs;
 
     coinbase::buf_t ct;
     coinbase::error_t rv = UNINITIALIZED_ERROR;
@@ -64,13 +69,16 @@ cbmpc_error_t cbmpc_pve_batch_verify(const cbmpc_pve_base_pke_t* base_pke, cbmpc
     const auto vl = validate_cmem(label);
     if (vl) return vl;
 
-    std::vector<coinbase::mem_t> Qs_cpp;
-    const auto vqs = view_cmems(Qs_compressed, Qs_cpp);
-    if (vqs) return vqs;
-
     coinbase::api::curve_id curve_cpp;
     const auto cconv = to_cpp_curve(curve, curve_cpp);
     if (cconv) return cconv;
+    const auto icurve = coinbase::api::detail::to_internal_curve(curve_cpp);
+    if (!icurve.valid()) return E_BADARG;
+
+    std::vector<coinbase::mem_t> Qs_cpp;
+    const auto vqs = view_cmems(Qs_compressed, Qs_cpp, coinbase::converter_t::MAX_CONTAINER_ELEMENTS,
+                                icurve.compressed_point_bin_size());
+    if (vqs) return vqs;
 
     if (base_pke) {
       c_base_pke_adapter_t adapter(base_pke);

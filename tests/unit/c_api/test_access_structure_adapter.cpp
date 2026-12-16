@@ -96,3 +96,35 @@ TEST(CApiAccessStructureAdapter, RejectsNodeCountAboveLimitBeforeAllocating) {
 
   EXPECT_EQ(coinbase::capi::detail::to_cpp_access_structure(&input, output), E_RANGE);
 }
+
+TEST(CApiAccessStructureAdapter, AcceptsUnusedChildIndicesUpToLimit) {
+  auto storage = make_wide_tree(2);
+  storage.child_indices.resize(CBMPC_ACCESS_STRUCTURE_MAX_NODES, 0);
+  const cbmpc_access_structure_t input = storage.view();
+  coinbase::api::access_structure_t output;
+
+  EXPECT_EQ(coinbase::capi::detail::to_cpp_access_structure(&input, output), CBMPC_SUCCESS);
+}
+
+TEST(CApiAccessStructureAdapter, RejectsChildIndicesCountAboveLimitBeforeAllocating) {
+  auto storage = make_wide_tree(2);
+  storage.child_indices.resize(static_cast<size_t>(CBMPC_ACCESS_STRUCTURE_MAX_NODES) + 1, 0);
+  const cbmpc_access_structure_t input = storage.view();
+  coinbase::api::access_structure_t output;
+
+  EXPECT_EQ(coinbase::capi::detail::to_cpp_access_structure(&input, output), E_RANGE);
+}
+
+TEST(CApiAccessStructureAdapter, RejectsNodeChildCountAboveNodeCountBeforeAllocating) {
+  // Root claims 2 children, but only 1 other node exists.
+  access_structure_storage_t storage;
+  storage.nodes = {
+      {CBMPC_ACCESS_STRUCTURE_NODE_OR, nullptr, 0, 0, 2},
+      {CBMPC_ACCESS_STRUCTURE_NODE_LEAF, "p0", 0, 0, 0},
+  };
+  storage.child_indices = {1, 1};
+  const cbmpc_access_structure_t input = storage.view();
+  coinbase::api::access_structure_t output;
+
+  EXPECT_EQ(coinbase::capi::detail::to_cpp_access_structure(&input, output), E_BADARG);
+}

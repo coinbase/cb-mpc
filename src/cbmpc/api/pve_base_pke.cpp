@@ -141,15 +141,17 @@ error_t base_pke_rsa_ek_from_modulus(mem_t modulus, buf_t& out_ek) {
   constexpr int kExpectedModulusBytes = coinbase::crypto::RSA_KEY_LENGTH / 8;
   if (modulus.size != kExpectedModulusBytes)
     return coinbase::error(E_BADARG, "modulus must be exactly 256 bytes (RSA-2048)");
+  if ((modulus.data[0] & 0x80) == 0) return coinbase::error(E_BADARG, "modulus must have exactly 2048 bits");
 
   constexpr unsigned long kDefaultExponent = 65537;
 
   BIGNUM* n_bn = BN_bin2bn(modulus.data, modulus.size, nullptr);
   if (!n_bn) return coinbase::error(E_GENERAL, "BN_bin2bn(modulus) failed");
 
-  if (BN_is_zero(n_bn)) {
+  // Match the RSA public-key parser so an imported key cannot fail only when it is first parsed.
+  if (BN_is_zero(n_bn) || !BN_is_odd(n_bn)) {
     BN_free(n_bn);
-    return coinbase::error(E_BADARG, "modulus must not be zero");
+    return coinbase::error(E_BADARG, "modulus must be odd and non-zero");
   }
 
   BIGNUM* e_bn = BN_new();
@@ -221,6 +223,10 @@ error_t verify(const base_pke_i& base_pke, curve_id curve, mem_t ek, mem_t ciphe
 
   const auto icurve = to_internal_curve(curve);
   if (!icurve.valid()) return coinbase::error(E_BADARG, "unsupported curve");
+  // Match the batch/AC compressed-point policy before decoding the point.
+  if (const error_t rv = coinbase::api::detail::validate_mem_arg_max_size(Q_compressed, "Q_compressed",
+                                                                          icurve.compressed_point_bin_size()))
+    return rv;
 
   pve_ciphertext_blob_v1_t blob;
   if (rv = coinbase::convert(blob, ciphertext)) return rv;

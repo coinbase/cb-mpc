@@ -29,6 +29,7 @@ bn_t ossl_get_p(const EC_GROUP* group);
 
 static secp256k1_gej G;
 static secp256k1_ecmult_gen_context secp256k1_ecmult_gen_ctx = {0};
+static secp256k1_hash_ctx secp256k1_hash_context;
 
 namespace secp256k1 {
 point_ptr_t new_point(const point_ptr_t src) { return point_ptr_t(new secp256k1_gej(*(const secp256k1_gej*)src)); }
@@ -79,23 +80,24 @@ ecurve_secp256k1_t::ecurve_secp256k1_t() noexcept {
 
   group = ossl_get_optimized_curve(openssl_code);
 
-  bn_t q_value;
+  scoped_ptr_t<BIGNUM> q_value = BN_new();
   int res = EC_GROUP_get_order(group, q_value, NULL);
   cb_assert(res);
-  q = mod_t(q_value, /* multiplicative_dense */ true);
+  q = mod_t(bn_t::make(q_value));
 
   secp256k1_gej_set_ge(&G, &secp256k1_ge_const_g);
-  secp256k1_ecmult_gen_context_build(&secp256k1_ecmult_gen_ctx);
+  secp256k1_hash_ctx_init(&secp256k1_hash_context);
+  secp256k1_ecmult_gen_context_build(&secp256k1_ecmult_gen_ctx, &secp256k1_hash_context);
   byte_t blind_seed[32];
   gen_random(blind_seed, sizeof(blind_seed));
-  secp256k1_ecmult_gen_blind(&secp256k1_ecmult_gen_ctx, blind_seed);
+  secp256k1_ecmult_gen_blind(&secp256k1_ecmult_gen_ctx, &secp256k1_hash_context, blind_seed);
   secure_bzero(blind_seed);
 }
 
 const mod_t& ecurve_secp256k1_t::order() const { return q; }
 
 const mod_t& ecurve_secp256k1_t::p() const {
-  static const mod_t mod_p(ossl_get_p(group), /* multiplicative_dense */ true);
+  static const mod_t mod_p(ossl_get_p(group));
   return mod_p;
 }
 
@@ -106,7 +108,11 @@ const ecc_generator_point_t& ecurve_secp256k1_t::generator() const {
 
 void ecurve_secp256k1_t::get_params(bn_t& p, bn_t& a, bn_t& b) const {
   cb_assert(group);
-  EC_GROUP_get_curve(group, p, a, b, bn_t::thread_local_storage_bn_ctx());
+  scoped_ptr_t<BIGNUM> bp = BN_new(), ba = BN_new(), bb = BN_new();
+  EC_GROUP_get_curve(group, bp, ba, bb, bn_t::thread_local_storage_bn_ctx());
+  p = bn_t::make(bp);
+  a = bn_t::make(ba);
+  b = bn_t::make(bb);
 }
 
 static void bzero(secp256k1_scalar& scalar) { coinbase::bzero(byte_ptr(&scalar), sizeof(secp256k1_scalar)); }
@@ -193,10 +199,8 @@ void ecurve_secp256k1_t::mul(const ecc_point_t& P, const bn_t& x, ecc_point_t& R
 }
 
 void ecurve_secp256k1_t::mul_add(const bn_t& n, const ecc_point_t& P, const bn_t& m, ecc_point_t& R) const {
-  bn_t nn;
-  MODULO(q) nn = n + 0;
-  bn_t mm;
-  MODULO(q) mm = m + 0;
+  bn_t nn = q.mod(n);
+  bn_t mm = q.mod(m);
 
   buf_t bin_n = nn.to_bin(32);
   buf_t bin_m = mm.to_bin(32);
@@ -214,7 +218,7 @@ void ecurve_secp256k1_t::mul_add(const bn_t& n, const ecc_point_t& P, const bn_t
   }
 
   secp256k1_gej Rn;
-  secp256k1_ecmult_gen(&secp256k1_ecmult_gen_ctx, &Rn, &scalar_n);
+  secp256k1_ecmult_gen_gej(&secp256k1_ecmult_gen_ctx, &Rn, &scalar_n);
 
   // Convert P to affine coordinates for secp256k1_ecmult_const.
   // Use the constant-time conversion (secp256k1_fe_inv via secp256k1_ge_set_gej).
@@ -253,16 +257,16 @@ void ecurve_secp256k1_t::mul_to_generator(const bn_t& x, ecc_point_t& P) const {
   secp256k1_scalar scalar_x;
   secp256k1_scalar_set_b32(&scalar_x, bin.data(), nullptr);
 
-  secp256k1_ecmult_gen(&secp256k1_ecmult_gen_ctx, (secp256k1_gej*)P.secp256k1, &scalar_x);
+  secp256k1_ecmult_gen_gej(&secp256k1_ecmult_gen_ctx, (secp256k1_gej*)P.secp256k1, &scalar_x);
   bzero(scalar_x);
 }
 
 int ecurve_secp256k1_t::to_compressed_bin(const ecc_point_t& P, byte_ptr out) const {
   if (out) {
     memset(out, 0, 33);
-    size_t size = 0;
     secp256k1_ge ge = secp256k1_gej_to_ge((const secp256k1_gej*)P.secp256k1);
-    secp256k1_eckey_pubkey_serialize(&ge, out, &size, 1);
+    // Infinity stays all zeros.
+    if (!secp256k1_ge_is_infinity(&ge)) secp256k1_eckey_pubkey_serialize33(&ge, out);
   }
   return 33;
 }
@@ -270,9 +274,8 @@ int ecurve_secp256k1_t::to_compressed_bin(const ecc_point_t& P, byte_ptr out) co
 int ecurve_secp256k1_t::to_bin(const ecc_point_t& P, byte_ptr out) const {
   if (out) {
     memset(out, 0, 65);
-    size_t size = 0;
     secp256k1_ge ge = secp256k1_gej_to_ge((const secp256k1_gej*)P.secp256k1);
-    secp256k1_eckey_pubkey_serialize(&ge, out, &size, 0);
+    if (!secp256k1_ge_is_infinity(&ge)) secp256k1_eckey_pubkey_serialize65(&ge, out);
   }
   return 65;
 }
@@ -297,36 +300,6 @@ void ecurve_secp256k1_t::get_coordinates(const ecc_point_t& P, bn_t& x, bn_t& y)
   y = bn_t::from_bin(buf.range(33, 32));
 }
 
-void ecurve_secp256k1_t::get_coordinates(const std::vector<ecc_point_t>& P, std::vector<bn256_t>& x,
-                                         std::vector<bn256_t>& y) {
-  int n = int(P.size());
-  if (n == 0) {
-    x.clear();
-    y.clear();
-    return;
-  }
-
-  std::vector<secp256k1_gej> gej(n);
-  std::vector<secp256k1_ge> ge(n);
-  for (int i = 0; i < n; i++) {
-    cb_assert(P[i].valid());
-    cb_assert(P[i].get_curve() == curve_secp256k1);
-    gej[i] = *(const secp256k1_gej*)P[i].secp256k1;
-  }
-  secp256k1_ge_set_all_gej_var(ge.data(), gej.data(), n);
-  x.resize(n);
-  y.resize(n);
-  for (int i = 0; i < n; i++) {
-    uint8_t bin[32];
-    secp256k1_fe_normalize_var(&ge[i].x);
-    secp256k1_fe_get_b32(bin, &ge[i].x);
-    x[i] = bn256_t::from_bin(mem_t(bin, 32));
-    secp256k1_fe_normalize_var(&ge[i].y);
-    secp256k1_fe_get_b32(bin, &ge[i].y);
-    y[i] = bn256_t::from_bin(mem_t(bin, 32));
-  }
-}
-
 bool ecurve_secp256k1_t::hash_to_point(mem_t bin, ecc_point_t& Q) const {
   if (bin.size != size()) return false;
   buf_t oct(1 + bin.size);
@@ -339,9 +312,8 @@ bool ecurve_secp256k1_t::hash_to_point(mem_t bin, ecc_point_t& Q) const {
 static EC_POINT* to_ossl_point(const EC_GROUP* group, secp256k1::point_ptr_t ptr) {
   byte_t bin[65] = {0};
 
-  size_t size = 0;
   secp256k1_ge ge = secp256k1_gej_to_ge((const secp256k1_gej*)ptr);
-  secp256k1_eckey_pubkey_serialize(&ge, bin, &size, 0);
+  if (!secp256k1_ge_is_infinity(&ge)) secp256k1_eckey_pubkey_serialize65(&ge, bin);
 
   EC_POINT* point = EC_POINT_new(group);
   EC_POINT_oct2point(group, point, bin, 65, bn_t::thread_local_storage_bn_ctx());
@@ -354,7 +326,9 @@ error_t ecurve_secp256k1_t::verify(const ecc_pub_key_t& P, mem_t hash, mem_t sig
 }
 
 buf_t ecurve_secp256k1_t::sign(const ecc_prv_key_t& K, mem_t hash) const {
-  return ossl_ecdsa_sign(group, K.value(), hash);
+  bn_t v = K.value();
+  BIGNUM xv = v;
+  return ossl_ecdsa_sign(group, &xv, hash);
 }
 
 buf_t ecurve_secp256k1_t::pub_to_der(const ecc_pub_key_t& P) const {
@@ -365,20 +339,6 @@ buf_t ecurve_secp256k1_t::pub_to_der(const ecc_pub_key_t& P) const {
 buf_t ecurve_secp256k1_t::prv_to_der(const ecc_prv_key_t& K) const {
   cb_assert(false && "ecurve_secp256k1_t::prv_to_der is not supported");
   return buf_t();
-}
-
-void ecurve_secp256k1_t::set_ossl_point(ecc_point_t& P, const EC_POINT* point) const {
-  byte_t buf[65];
-  EC_POINT_point2oct(group, point, POINT_CONVERSION_UNCOMPRESSED, buf, 65, bn_t::thread_local_storage_bn_ctx());
-  from_bin(P, mem_t(buf, 65));
-}
-
-error_t ecurve_secp256k1_t::pub_from_der(ecc_pub_key_t& P, mem_t der) const {
-  return coinbase::error(E_NOT_SUPPORTED, "ecurve_secp256k1_t::pub_from_der is not supported");
-}
-
-error_t ecurve_secp256k1_t::prv_from_der(ecc_prv_key_t& K, mem_t der) const {
-  return coinbase::error(E_NOT_SUPPORTED, "ecurve_secp256k1_t::prv_from_der is not supported");
 }
 
 namespace bip340 {

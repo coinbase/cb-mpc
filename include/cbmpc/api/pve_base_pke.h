@@ -34,6 +34,7 @@ class base_pke_i {
 //
 // Notes:
 // - The built-in base PKE supports RSA-OAEP(2048) and ECIES(P-256).
+// - RSA key blobs must contain a modulus of exactly 2048 bits, including externally serialized blobs.
 // - The base PKE is independent of the curve used by the outer PVE scheme.
 const base_pke_i& base_pke_default();
 
@@ -69,7 +70,7 @@ error_t base_pke_ecies_p256_ek_from_oct(mem_t pub_key_oct, buf_t& out_ek);
 // that exports only the raw modulus (e.g. YubiHSM 2).
 //
 // Input format:
-// - `modulus` must be the big-endian RSA modulus (256 bytes for RSA-2048).
+// - `modulus` must be the big-endian RSA modulus (256 bytes, odd, with the high bit set, for RSA-2048).
 // - The public exponent is assumed to be 65537.
 //
 // Output:

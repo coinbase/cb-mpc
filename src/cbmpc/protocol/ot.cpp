@@ -24,6 +24,8 @@ error_t base_ot_protocol_pvw_ctx_t::step1_R2S(const coinbase::bits_t& b) {
 
   for (int i = 0; i < m; i++) {
     r[i] = bn_t::rand(q);
+    // Intentional secret-dependent two-entry lookup; see the documented
+    // secret-dependent memory-access exception in SECURE_USAGE.md.
     int bi = static_cast<int>(b[i]);
     A[i] = r[i] * G[bi];
     B[i] = r[i] * H[bi];
@@ -96,7 +98,8 @@ error_t base_ot_protocol_pvw_ctx_t::output_R(std::vector<buf_t>& x) {
     if (rv = curve.check(U0[i])) return coinbase::error(rv, "base_ot_protocol_pvw_ctx_t::output_R: check U0[i] failed");
     if (rv = curve.check(U1[i])) return coinbase::error(rv, "base_ot_protocol_pvw_ctx_t::output_R: check U1[i] failed");
     // Optimization: if the curve backend supports constant-time point cmov, select U_b and V_b and do
-    // a single scalar-mul/hash. Otherwise (e.g., OpenSSL EC_POINT curves), fall back to the dual-computation path.
+    // a single scalar-mul/hash. Otherwise (e.g., OpenSSL EC_POINT curves), use the documented
+    // secret-dependent single-branch fallback.
     ecc_point_t Ubi = U0[i];
     if (curve.cnd_copy_point(b[i], U1[i], Ubi)) {
       const buf_t Vbi = ct_select_buf(b[i], V1[i], V0[i]);
@@ -488,4 +491,109 @@ error_t ot_protocol_pvw_ctx_t::output_R(int m, std::vector<bn_t>& x) {
 
 // This is a wrapper around the above function and all it does is convert the input from buf_t to bn_t.
 error_t ot_protocol_pvw_ctx_t::output_R(int m, std::vector<buf_t>& x) { return ext.output_R(m, x); }
+
+// -------------------------------- ot_protocol_random_sender_ctx_t ---------------------
+
+// 3.4.2.3
+error_t ot_protocol_random_sender_ctx_t::step1_S2R(int m, int l, mem_t sid, msg1_t& msg1) {
+  error_t rv = 0;
+  this->m = m;
+  this->l = l;
+  this->sid = sid;
+
+  base.sid = crypto::sha256_t::hash(std::string("Base OT"), sid);
+
+  // 3.4.2.2.(a)
+  coinbase::bits_t s = crypto::gen_random_bits(u);
+
+  // 3.4.2.3.(b)
+  if (rv = base.step1_R2S(s)) return rv;
+
+  // 3.4.2.3.(c)
+  msg1.A = base.A;
+  msg1.B = base.B;
+  return 0;
+}
+
+// 3.4.2.4
+error_t ot_protocol_random_sender_ctx_t::step2_R2S(const msg1_t& msg1, const coinbase::bits_t& r, int l, mem_t sid,
+                                                   std::vector<buf_t>& x, msg2_t& msg2) {
+  error_t rv = 0;
+
+  base.A = msg1.A;
+  base.B = msg1.B;
+
+  m = r.count();
+  base.sid = crypto::sha256_t::hash(std::string("Base OT"), sid);
+
+  // 3.4.2.2.(b)
+  std::vector<buf_t> sigma0(u);
+  std::vector<buf_t> sigma1(u);
+  for (int i = 0; i < u; i++) {
+    sigma0[i] = crypto::gen_random(16);
+    sigma1[i] = crypto::gen_random(16);
+  }
+
+  // 3.4.2.4.(a)
+  if (rv = base.step2_S2R(sigma0, sigma1)) return rv;
+
+  buf_t ext_sid = crypto::sha256_t::hash(std::string("Ext OT"), sid);
+
+  // 3.4.2.4.(d)
+  if (rv = ext.step1_R2S(ext_sid, base.x0, base.x1, r, l)) return rv;
+
+  ext.w0.resize(m);
+  ext.w1.resize(m);
+  for (int i = 0; i < m; i++) {
+    ext.w0[i].resize(bits_to_bytes(l));
+    ext.w0[i].bzero();  // w0[i] = 0
+    ext.w1[i].resize(bits_to_bytes(l));
+    ext.w1[i].bzero();  // w1[i] = 0
+  }
+
+  // 3.4.2.4.(g)
+  if (rv = ext.output_R(r.count(), x)) return rv;
+
+  // 3.4.2.4.(f)
+  msg2.U0 = base.U0;
+  msg2.U1 = base.U1;
+  msg2.V0 = base.V0;
+  msg2.V1 = base.V1;
+  msg2.U = ext.U;
+  msg2.v0 = ext.v0;
+  msg2.v1 = ext.v1;
+  return 0;
+}
+
+// 3.4.2.5
+error_t ot_protocol_random_sender_ctx_t::output_S(const msg2_t& msg2, std::vector<buf_t>& x0, std::vector<buf_t>& x1) {
+  error_t rv = 0;
+  base.U0 = msg2.U0;
+  base.U1 = msg2.U1;
+  base.V0 = msg2.V0;
+  base.V1 = msg2.V1;
+  ext.U = msg2.U;
+  ext.v0 = msg2.v0;
+  ext.v1 = msg2.v1;
+
+  std::vector<buf_t> sigma;
+  // 3.4.2.5.(a)
+  if (rv = base.output_R(sigma)) return rv;
+
+  std::vector<buf_t> zeroes(m);
+  for (int i = 0; i < m; i++) {
+    zeroes[i].resize(bits_to_bytes(l));
+    zeroes[i].bzero();
+  }
+
+  buf_t ext_sid = crypto::sha256_t::hash(std::string("Ext OT"), sid);
+  // 3.4.2.5.(c)
+  if (rv = ext.step2_S2R(ext_sid, base.b, sigma, zeroes, zeroes)) return rv;
+
+  // 3.4.2.5.(d)
+  x0 = ext.w0;
+  x1 = ext.w1;
+  return 0;
+}
+
 }  // namespace coinbase::mpc

@@ -106,6 +106,7 @@ rsa_pub_key_t::data_t rsa_pub_key_t::get(const EVP_PKEY* pkey) {
   if (EVP_PKEY_get_bn_param(pkey, OSSL_PKEY_PARAM_RSA_E, &data.e) <= 0) {
     // Handle error
     BN_free(data.n);
+    data.n = nullptr;
     return data;
   }
 
@@ -121,11 +122,11 @@ void rsa_pub_key_t::convert(coinbase::converter_t& converter) {
 
     if (data.e) {
       parts |= part_e;
-      e = bn_t(data.e);
+      e = bn_t::make(data.e);
     }
     if (data.n) {
       parts |= part_n;
-      n = bn_t(data.n);
+      n = bn_t::make(data.n);
     }
 
     BN_free(data.n);
@@ -143,14 +144,16 @@ void rsa_pub_key_t::convert(coinbase::converter_t& converter) {
     switch (parts) {
       case 0:
         break;
-      case part_e | part_n:
-        if (error_t rv = validate_rsa_public_components(n, e)) {
+      case part_e | part_n: {
+        BIGNUM nv = n, ev = e;
+        if (error_t rv = validate_rsa_public_components(&nv, &ev)) {
           converter.set_error(rv);
           free();
           return;
         }
-        set(n, e);
+        set(&nv, &ev);
         break;
+      }
       default:
         converter.set_error();
         free();
@@ -214,24 +217,32 @@ rsa_prv_key_t::data_t rsa_prv_key_t::get(const RSA_BASE* rsa) {
   cb_assert(EVP_PKEY_todata(rsa, EVP_PKEY_PUBLIC_KEY, &params));
   const OSSL_PARAM* param_e = OSSL_PARAM_locate_const(params, "e");
   cb_assert(param_e);
-  BIGNUM* e_ptr = data.e;
   const OSSL_PARAM* param_n = OSSL_PARAM_locate_const(params, "n");
   cb_assert(param_n);
-  BIGNUM* n_ptr = data.n;
+  BIGNUM* e_ptr = nullptr;
+  BIGNUM* n_ptr = nullptr;
   cb_assert(OSSL_PARAM_get_BN(param_e, &e_ptr) > 0);
   cb_assert(OSSL_PARAM_get_BN(param_n, &n_ptr) > 0);
+  data.e = bn_t::make(e_ptr);
+  data.n = bn_t::make(n_ptr);
+  BN_free(e_ptr);
+  BN_free(n_ptr);
   OSSL_PARAM_free(params);
 
   params = NULL;
   cb_assert(EVP_PKEY_todata(rsa, EVP_PKEY_PRIVATE_KEY, &params));
   const OSSL_PARAM* param_p = OSSL_PARAM_locate_const(params, "rsa-factor1");
   cb_assert(param_p);
-  BIGNUM* p_ptr = data.p;
   const OSSL_PARAM* param_q = OSSL_PARAM_locate_const(params, "rsa-factor2");
   cb_assert(param_q);
-  BIGNUM* q_ptr = data.q;
+  BIGNUM* p_ptr = nullptr;
+  BIGNUM* q_ptr = nullptr;
   cb_assert(OSSL_PARAM_get_BN(param_p, &p_ptr) > 0);
   cb_assert(OSSL_PARAM_get_BN(param_q, &q_ptr) > 0);
+  data.p = bn_t::make(p_ptr);
+  data.q = bn_t::make(q_ptr);
+  BN_free(p_ptr);
+  BN_free(q_ptr);
   OSSL_PARAM_free(params);
 
   return data;
@@ -331,24 +342,27 @@ void rsa_prv_key_t::set(RSA_BASE*& rsa, const data_t& data) {
   bn_t d;
   {
     vartime_scope_t scope;
-    auto res = BN_mod_inverse(d, data.e, phi_n, bn_t::thread_local_storage_bn_ctx());
-    cb_assert(res);
+    bool ok = bn_t::mod_inv(d, data.e, phi_n);
+    cb_assert(ok && "RSA key: e not invertible mod phi(n)");
   }
 
-  // CRT parameters.
-  bn_t dp;
-  bn_t::div(d, p_minus_1, &dp);
-  bn_t dq;
-  bn_t::div(d, q_minus_1, &dq);
+  // CRT parameters. p-1 / q-1 are even, so remainders require vartime BN_div.
+  bn_t dp, dq;
+  {
+    vartime_scope_t scope;
+    dp = d % p_minus_1;
+    dq = d % q_minus_1;
+  }
 
   bn_t qinv;
   {
     vartime_scope_t scope;
-    auto res = BN_mod_inverse(qinv, data.q, data.p, bn_t::thread_local_storage_bn_ctx());
-    cb_assert(res);
+    bool ok = bn_t::mod_inv(qinv, data.q, data.p);
+    cb_assert(ok && "RSA key: q not invertible mod p");
   }
 
-  set(rsa, data.n, data.e, d, data.p, data.q, dp, dq, qinv);
+  BIGNUM nv = data.n, ev = data.e, dv = d, pv = data.p, qv = data.q, dpv = dp, dqv = dq, qiv = qinv;
+  set(rsa, &nv, &ev, &dv, &pv, &qv, &dpv, &dqv, &qiv);
 }
 
 void rsa_prv_key_t::convert(coinbase::converter_t& converter) {
@@ -407,7 +421,9 @@ void rsa_prv_key_t::convert(coinbase::converter_t& converter) {
 
 rsa_pub_key_t rsa_prv_key_t::pub() const {
   rsa_pub_key_t pub_key;
-  pub_key.set(get_n(), get_e());
+  bn_t n = get_n(), e = get_e();
+  BIGNUM nv = n, ev = e;
+  pub_key.set(&nv, &ev);
   return pub_key;
 }
 

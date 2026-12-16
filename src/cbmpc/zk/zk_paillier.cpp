@@ -9,7 +9,7 @@ void valid_paillier_t::prove(const crypto::paillier_t& paillier, mem_t session_i
   const mod_t& N = paillier.get_N();
   const bn_t& phi_N = paillier.get_phi_N();
 
-  bn_t N_inv = mod_t::N_inv_mod_phiN_2048(N, phi_N);
+  bn_t N_inv = N.value().secret_mod_inv(phi_N);
 
   static_assert(SEC_P_COM == 128, "security parameter changed, please update the code");
   buf128_t k = crypto::ro::hash_string(N, session_id, aux).bitlen128();
@@ -60,7 +60,7 @@ void valid_paillier_interactive_t::valid_paillier_interactive_t::prove(const cry
   const mod_t& N = paillier.get_N();
   const bn_t& phi_N = paillier.get_phi_N();
 
-  bn_t N_inv = mod_t::N_inv_mod_phiN_2048(N, phi_N);
+  bn_t N_inv = N.value().secret_mod_inv(phi_N);
 
   buf128_t k = crypto::ro::hash_string(challenge_msg.kV, N, prover_pid).bitlen128();
   crypto::drbg_aes_ctr_t drbg(k);

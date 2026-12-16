@@ -41,7 +41,12 @@ class bip32_path_t {
   const uint32_t* get_indices() const { return indices.data(); }
   const std::vector<uint32_t>& get() const { return indices; }
 
+  // BIP32 reserves indices with the top bit set for hardened derivation.
+  static constexpr uint32_t hardened_bit = 0x80000000u;
+
   static bool has_duplicate(const std::vector<bip32_path_t>& paths);
+  // True if any index in any path has the BIP32 hardened bit set.
+  static bool has_hardened_index(const std::vector<bip32_path_t>& paths);
 
  private:
   std::vector<uint32_t> indices;

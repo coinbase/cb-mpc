@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <cbmpc/core/buf.h>
 #include <cbmpc/core/error.h>
 #include <cbmpc/internal/core/utils.h>
@@ -21,11 +23,12 @@ class converter_t {
     return converter.offset;
   }
 
+  explicit converter_t(std::function<void(const_byte_ptr, int)> sink);
   explicit converter_t(bool write);
   explicit converter_t(byte_ptr out);
   explicit converter_t(mem_t src);
 
-  bool is_calc_size() const { return !pointer; }
+  bool is_calc_size() const { return !pointer && !sink; }
   bool is_write() const { return write; }
   bool is_error() const { return rv_error != SUCCESS; }
   void set_error();
@@ -38,20 +41,48 @@ class converter_t {
     if (n > size - offset) return false;
     return true;
   }
+
   void forward(int n) {
     // Check for overflow before performing addition
     if (n < 0 || offset < 0 || offset > INT_MAX - n) {
       cb_assert(false);
       return;
     }
+
+    if (sink_buf_size) {
+      cb_assert(sink);
+      cb_assert(n == sink_buf_size);  // n matches the last reserve(n)
+      cb_assert(n <= sink_buf.size());
+      sink(sink_buf.data(), n);
+      sink_buf_size = 0;
+    }
+
     offset += n;
   }
+
+  byte_ptr reserve(int n) {
+    if (sink) {
+      if (sink_buf.size() < n) sink_buf.alloc(n);
+      sink_buf_size = n;
+      return sink_buf.data();
+    }
+    return current();
+  }
+
+  void write_bytes(const_byte_ptr src, int n) {
+    if (sink) {
+      cb_assert(sink_buf_size == 0);
+      sink(src, n);
+    } else if (pointer)
+      memmove(current(), src, n);
+  }
+
   int get_size() const { return write ? offset : size; }
   int get_offset() const { return offset; }
 
-  // Maximum number of elements allowed when (de)serializing a std::vector.
-  static constexpr uint32_t MAX_CONTAINER_ELEMENTS = 1 << 20;
-  // Maximum value allowed for `convert_len(...)` when deserializing.
+  // Global limits for serialized inputs.
+  static constexpr uint32_t MAX_CONTAINER_ELEMENTS = 4096;
+  // Maximum serialized input size and value allowed for `convert_len(...)`.
   //
   // `convert_len` is used as a length prefix for buffers and container counts. Bounding it protects against
   // attacker-controlled allocations and loops if a malicious peer supplies an oversized length prefix.
@@ -218,6 +249,9 @@ class converter_t {
   bool write;
   byte_ptr pointer;
   int offset, size;
+  std::function<void(const_byte_ptr, int)> sink;
+  buf_t sink_buf;
+  int sink_buf_size = 0;
 
  private:
   static void flags_to_buf(uint64_t& buf, int offset) {}
@@ -263,6 +297,7 @@ buf_t ser(const ARGS&... args) {
 template <typename... ARGS>
 error_t deser(mem_t bin, ARGS&... args) {
   converter_t converter(bin);
+  if (converter.is_error()) return converter.get_rv();
   converter.convert(args...);
   error_t rv = converter.get_rv();
   if (rv != SUCCESS) return rv;
@@ -287,6 +322,7 @@ template <typename T>
 error_t convert(T& dst, mem_t src) {
   if (src.size < 0 || (src.size && !src.data)) return coinbase::error(E_BADARG);
   converter_t converter(src);
+  if (converter.is_error()) return converter.get_rv();
   converter.convert(dst);
   return converter.get_rv();
 }

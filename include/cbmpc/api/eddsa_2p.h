@@ -15,9 +15,15 @@ using party_t = coinbase::api::party_2p_t;
 // by the caller and used in other API calls.
 //
 // Supported curves: `curve_id::ed25519`.
+//
+// On error, `key_blob` is left empty.
 error_t dkg(const coinbase::api::job_2p_t& job, curve_id curve, buf_t& key_blob);
 
 // Refresh an existing key share, producing a new share (same public key).
+//
+// `new_key_blob` may be the same buffer as `key_blob` (in-place refresh). On error,
+// `new_key_blob` is left empty, unless it overlaps `key_blob`; then it is left
+// unchanged so the caller keeps the old share.
 error_t refresh(const coinbase::api::job_2p_t& job, mem_t key_blob, buf_t& new_key_blob);
 
 // Sign a message with EdDSA-2PC (Ed25519).
@@ -46,8 +52,8 @@ error_t get_public_key_compressed(mem_t key_blob, buf_t& pub_key);
 // verified against its corresponding curve point Q = x*G.
 //
 // Notes:
-// - Intended for full key blobs. If you detached a scalar share, persist the
-//   returned public share point separately (or call this API before detaching).
+// - Requires a full key blob. A detached public blob is rejected, so persist the
+//   returned public share point separately (call this API before detaching).
 error_t get_public_share_compressed(mem_t key_blob, buf_t& out_public_share_compressed);
 
 // Detach the private scalar share from a key blob, producing:
@@ -56,6 +62,11 @@ error_t get_public_share_compressed(mem_t key_blob, buf_t& out_public_share_comp
 //
 // The public blob is safe to persist as public-only material, but is not usable
 // for signing/refresh until restored with `attach_private_scalar`.
+//
+// The public blob is accepted only by `attach_private_scalar`. Every other
+// key-blob API, including `get_public_key_compressed` and
+// `get_public_share_compressed`, rejects it. Read the public key and this party's
+// public share from the full key blob before detaching.
 //
 // Output:
 // - `out_private_scalar_fixed` length equals the curve order size in bytes

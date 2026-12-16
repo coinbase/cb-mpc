@@ -8,6 +8,7 @@ on:
     branches:
       - master
     paths:
+      - '.github/workflows/codeql.yml'
       - '**/*.cpp'
       - '**/*.h'
       - '**/*.hpp'
@@ -20,7 +21,7 @@ permissions:
 jobs:
   analyze:
     name: Analyze
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04 # Provides the Clang 20 toolchain used by CI.
     permissions:
       actions: read
       contents: read
@@ -58,6 +59,9 @@ jobs:
       uses: github/codeql-action/autobuild@fca7ace96b7d713c7035871441bd52efbe39e27e # v3.28.19
     - if: matrix.language == 'cpp'
       name: Build project
+      env:
+        CC: /usr/bin/clang-20
+        CXX: /usr/bin/clang++-20
       run: |
         sudo mkdir -p /usr/local/opt
         sudo mkdir -p /usr/local/lib64

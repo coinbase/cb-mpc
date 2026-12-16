@@ -11,18 +11,29 @@ extern "C" BIGNUM* bn_wexpand(BIGNUM* a, int words);
 void lagrange_basis(const bn_t& x, const std::vector<int>& pids, int current, const mod_t& q, bn_t& numerator,
                     bn_t& denominator) {
   int m = (int)pids.size();
-  numerator = q.to_mont(1);
-  denominator = 1;
-  bn_wexpand(denominator, m / 2);
-
-  bool neg = false;
-  const bn_t& mod = q.value();
-
-  bn_t num_delta = x;
-  bn_t num_delta_mont;
-  int old = 0;
   auto bn_ctx = bn_t::thread_local_storage_bn_ctx();
   auto mont_ctx = q.get_mont_ctx();
+  BIGNUM modv = q.value();
+
+  scoped_ptr_t<BIGNUM> num = BN_new();
+  {
+    bn_t one_mont = q.to_mont(1);
+    BIGNUM v = one_mont;
+    BN_copy(num, &v);
+  }
+  scoped_ptr_t<BIGNUM> denom = BN_new();
+  BN_set_word(denom, 1);
+  bn_wexpand(denom, m / 2);
+
+  scoped_ptr_t<BIGNUM> num_delta = BN_new();
+  {
+    BIGNUM v = x;
+    BN_copy(num_delta, &v);
+  }
+  scoped_ptr_t<BIGNUM> num_delta_mont = BN_new();
+
+  bool neg = false;
+  int old = 0;
 
   for (int j = 0; j < m; j++) {
     if (current == pids[j]) continue;
@@ -34,34 +45,29 @@ void lagrange_basis(const bn_t& x, const std::vector<int>& pids, int current, co
       neg = !neg;
     }
 
-    BN_mul_word(denominator, denom_delta);  // denominator *= delta;
+    BN_mul_word(denom, denom_delta);  // denominator *= delta;
 
     BN_sub_word(num_delta, pids[j]);
     BN_add_word(num_delta, old);
     old = pids[j];
 
     BN_to_montgomery(num_delta_mont, num_delta, mont_ctx, bn_ctx);
-    BN_mod_mul_montgomery(numerator, numerator, num_delta_mont, mont_ctx, bn_ctx);
+    BN_mod_mul_montgomery(num, num, num_delta_mont, mont_ctx, bn_ctx);
   }
 
-  BN_div(nullptr, denominator, denominator, mod, bn_ctx);
-  if (neg) BN_sub(denominator, mod, denominator);
+  BN_div(nullptr, denom, denom, &modv, bn_ctx);
+  if (neg) BN_sub(denom, &modv, denom);
 
-  BN_from_montgomery(numerator, numerator, mont_ctx, bn_ctx);
+  BN_from_montgomery(num, num, mont_ctx, bn_ctx);
+
+  numerator = bn_t::make(num);
+  denominator = bn_t::make(denom);
 }
 
 bn_t lagrange_basis(const bn_t& x, const std::vector<int>& pids, int current, const mod_t& q) {
   bn_t numerator, denominator;
   lagrange_basis(x, pids, current, q, numerator, denominator);
-
-  auto bn_ctx = bn_t::thread_local_storage_bn_ctx();
-  const bn_t& mod = q.value();
-  BN_mod_inverse(denominator, denominator, mod,
-                 bn_ctx);  // denominator = 1/denominator mod q;
-
-  BN_mod_mul(numerator, numerator, denominator, mod,
-             bn_ctx);  // numerator = numerator * denominator
-  return numerator;
+  return q.div(numerator, denominator);
 }
 
 bn_t lagrange_basis(const bn_t& x, const std::vector<bn_t>& pids, const bn_t& current_pid, const mod_t& q) {
@@ -140,16 +146,6 @@ bn_t horner_poly(const mod_t& q, const std::vector<bn_t>& a, const bn_t& x) {
   bn_t b = a[count - 1];
   for (int i = count - 2; i >= 0; i--) {
     MODULO(q) b = a[i] + b * x;
-  }
-  return b;
-}
-
-bn256_t horner_poly(const mod_t& q, const std::vector<bn256_t>& a, const bn256_t& x) {
-  cb_assert(!a.empty());
-  int count = int(a.size());
-  bn256_t b = a[count - 1];
-  MODULO(q) {
-    for (int i = count - 2; i >= 0; i--) b = a[i] + b * x;
   }
   return b;
 }

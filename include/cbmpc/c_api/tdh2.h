@@ -31,8 +31,8 @@ cbmpc_error_t cbmpc_tdh2_dkg_additive(const cbmpc_mp_job_t* job, cbmpc_curve_id_
 //   online and participate.
 // - Only the provided `quorum_party_names` actively contribute to the generated
 //   key shares.
-// - `sid_in` is the in/out session id used by the protocol; callers may pass `{NULL, 0}` and let the protocol derive
-// one.
+// - The session id is derived by the protocol and returned in `out_sid`.
+//   `sid_in` is retained for ABI compatibility and must be `{NULL, 0}`.
 //
 // Ownership: same as `cbmpc_tdh2_dkg_additive`.
 cbmpc_error_t cbmpc_tdh2_dkg_ac(const cbmpc_mp_job_t* job, cbmpc_curve_id_t curve, cmem_t sid_in,

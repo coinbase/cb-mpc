@@ -4,6 +4,7 @@
 
 #include <cbmpc/internal/core/strext.h>
 #include <cbmpc/internal/crypto/base.h>
+#include <cbmpc/internal/crypto/ro.h>
 
 #include "utils/test_macros.h"
 
@@ -226,6 +227,105 @@ TEST(BaseHash, HashAndHmacCopyStateForksTranscript) {
 
   EXPECT_EQ(hmac_left.final(), expected_left.final());
   EXPECT_EQ(hmac_right.final(), expected_right.final());
+}
+
+TEST(BaseHash, Converter) {
+  struct hash_test_t {
+    bool b;
+    uint8_t u8;
+    uint16_t u16;
+    uint32_t u32;
+    uint64_t u64;
+    bn_t x;
+    bn_t zero;
+    bn_t neg;
+    buf_t buf;
+    buf_t empty_buf;
+    std::string s;
+    std::string empty_s;
+    bits_t bits;
+    ecc_point_t P;
+    buf128_t b128;
+    buf256_t b256;
+    std::vector<bn_t> vec;
+    std::map<int, buf_t> map;
+
+    hash_test_t() {
+      b = crypto::gen_random_bool();
+      u8 = crypto::gen_random_int<uint8_t>();
+      u16 = crypto::gen_random_int<uint16_t>();
+      u32 = crypto::gen_random_int<uint32_t>();
+      u64 = crypto::gen_random_int<uint64_t>();
+      x = bn_t::rand_bitlen(256);
+      zero = 0;
+      neg = -1;
+      buf = crypto::gen_random_bitlen(64);
+      s = strext::to_hex(buf);
+      bits = crypto::gen_random_bits(175);
+      P = crypto::ro::hash_curve(buf).curve(curve_p256);
+      b128 = crypto::gen_random_bitlen(128);
+      b256 = crypto::gen_random_bitlen(256);
+      for (int i = 0; i < 3; i++) vec.push_back(bn_t::rand_bitlen(256));
+      for (int i = 0; i < 5; i++) map[i] = crypto::gen_random_bitlen(128);
+    };
+
+    void convert(coinbase::converter_t& c) {
+      c.convert(b, u8, u16, u32, u64, x, zero, neg, buf, empty_buf, s, empty_s, bits, P, b128, b256, vec, map);
+    }
+  };
+
+  hash_test_t t;
+  EXPECT_EQ(sha256_t::hash(t), sha256_t::hash(coinbase::convert(t)));
+}
+
+TEST(BaseHash, ConverterContainers) {
+  struct item_t {
+    uint32_t id = 0;
+    bn_t v;
+    buf_t data;
+
+    void convert(coinbase::converter_t& c) { c.convert(id, v, data); }
+  };
+
+  struct containers_t {
+    std::vector<bn_t> nums;
+    std::vector<buf_t> bufs;
+    std::vector<item_t> items;
+    std::vector<uint32_t> empty_vec;
+    std::map<uint16_t, buf_t> map;
+    std::map<uint16_t, item_t> item_map;
+
+    void convert(coinbase::converter_t& c) { c.convert(nums, bufs, items, empty_vec, map, item_map); }
+  };
+
+  containers_t t;
+  for (int i = 0; i < 5; i++) {
+    const bn_t x = bn_t::rand_bitlen(64 * (i + 1));
+    t.nums.push_back(i % 2 ? -x : x);
+    t.bufs.push_back(crypto::gen_random_bitlen(8 * i));  // includes an empty buf_t
+
+    item_t item;
+    item.id = crypto::gen_random_int<uint32_t>();
+    item.v = i == 0 ? bn_t(0) : (i % 2 ? -x : x);
+    item.data = crypto::gen_random_bitlen(16 * i);
+    t.items.push_back(item);
+    t.map[uint16_t(i * 3)] = crypto::gen_random_bitlen(8 * (4 - i));
+    t.item_map[uint16_t(i)] = item;
+  }
+
+  // Containers nested inside an object go through the converter.
+  EXPECT_EQ(sha256_t::hash(t), sha256_t::hash(coinbase::convert(t)));
+  EXPECT_EQ(sha256_t::hash(t.item_map), sha256_t::hash(coinbase::convert(t.item_map)));
+
+  // A top-level std::vector is framed by update_state(std::vector): count, then size + streamed bytes per element.
+  sha256_t expected;
+  expected.update(uint64_t(t.items.size()));
+  for (const auto& item : t.items) {
+    const buf_t ser = coinbase::convert(item);
+    expected.update(uint64_t(ser.size()));
+    expected.update(mem_t(ser));
+  }
+  EXPECT_EQ(sha256_t::hash(t.items), expected.final());
 }
 
 }  // namespace

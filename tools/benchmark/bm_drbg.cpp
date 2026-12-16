@@ -1,3 +1,5 @@
+#include <map>
+
 #include <benchmark/benchmark.h>
 
 #include <cbmpc/internal/crypto/base.h>
@@ -7,6 +9,14 @@
 
 using namespace coinbase;
 using namespace coinbase::crypto;
+
+// Cache primes per bit-length so repeated benchmark repetitions don't regenerate them.
+static const bn_t& cached_prime(int bits) {
+  static std::map<int, bn_t> cache;
+  auto it = cache.find(bits);
+  if (it == cache.end()) it = cache.emplace(bits, bn_t::generate_prime(bits, false)).first;
+  return it->second;
+}
 
 static void DRBG_String(benchmark::State& state)
 {
@@ -26,7 +36,7 @@ static void DRBG_Number(benchmark::State& state)
 {
   int u = state.range(0);
   buf_t seed = gen_random(SEC_P_COM / 8);  // 16-byte DRBG seed
-  mod_t m(bn_t::generate_prime(u, false), /* multiplicative_dense */ true);
+  mod_t m(cached_prime(u));
   bn_t res;
   for (auto _ : state)
   {

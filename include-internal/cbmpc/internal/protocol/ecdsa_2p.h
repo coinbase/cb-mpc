@@ -49,7 +49,8 @@ error_t sign_batch(job_2p_t& job, buf_t& sid, const key_t& key, const std::vecto
  *
  * @notes:
  * - The input message must be the hash of the actual message.
- * - Message 4 is taken from section 9 so that it is compatible with normal sign.
+ * - Message 4 is taken from section 7 (ZK Proof of Correctness for Message 4 from P2 to P1) so that it is
+ *   compatible with normal sign.
  * - Signature outputs are cleared before execution and populated only after final verification succeeds.
  */
 error_t sign_with_global_abort(job_2p_t& job, buf_t& sid, const key_t& key, const mem_t msg, buf_t& sig);

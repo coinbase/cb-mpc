@@ -208,6 +208,28 @@ TEST(CApiTdh2, ThresholdDkg_Combine2of3) {
 
   const char* dkg_quorum[] = {"p0", "p1"};
 
+  {
+    uint8_t caller_sid_byte = 1;
+    const cbmpc_mp_job_t job = {
+        /*self=*/0,
+        /*party_names=*/party_names,
+        /*party_names_count=*/n,
+        /*transport=*/&transports[0],
+    };
+    cmem_t rejected_public_key{nullptr, 0};
+    cmems_t rejected_public_shares{0, nullptr, nullptr};
+    cmem_t rejected_private_share{nullptr, 0};
+    cmem_t rejected_sid{nullptr, 0};
+    EXPECT_EQ(cbmpc_tdh2_dkg_ac(&job, CBMPC_CURVE_P256, cmem_t{&caller_sid_byte, 1}, &ac, dkg_quorum,
+                                /*quorum_party_names_count=*/2, &rejected_public_key, &rejected_public_shares,
+                                &rejected_private_share, &rejected_sid),
+              E_BADARG);
+    EXPECT_EQ(rejected_public_key.data, nullptr);
+    EXPECT_EQ(rejected_public_shares.count, 0);
+    EXPECT_EQ(rejected_private_share.data, nullptr);
+    EXPECT_EQ(rejected_sid.data, nullptr);
+  }
+
   std::vector<cmem_t> public_keys(n, cmem_t{nullptr, 0});
   std::vector<cmems_t> public_shares(n, cmems_t{0, nullptr, nullptr});
   std::vector<cmem_t> private_shares(n, cmem_t{nullptr, 0});

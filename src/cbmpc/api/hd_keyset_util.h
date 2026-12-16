@@ -29,4 +29,16 @@ inline error_t validate_no_duplicate_bip32_paths(const std::vector<PublicPathT>&
   return SUCCESS;
 }
 
+// Validate that a list of non-hardened public bip32 paths contains no hardened indices.
+// The BIP32 hardened bit is the top bit (0x80000000); any index with it set is only valid in a
+// hardened derivation and must never appear in `non_hardened_paths`. Fails closed with E_BADARG.
+// The public path type must have `.indices` (vector<uint32_t>).
+template <typename PublicPathT>
+inline error_t validate_non_hardened_bip32_paths(const std::vector<PublicPathT>& paths) {
+  for (const auto& path : paths)
+    for (const uint32_t idx : path.indices)
+      if (idx >= 0x80000000u) return coinbase::error(E_BADARG, "hardened index in non_hardened_paths");
+  return SUCCESS;
+}
+
 }  // namespace coinbase::api::detail

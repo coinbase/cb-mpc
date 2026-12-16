@@ -5,7 +5,9 @@
 
 #include <cbmpc/c_api/access_structure.h>
 #include <cbmpc/c_api/ecdsa_mp.h>
+#include <cbmpc/c_api/eddsa_mp.h>
 #include <cbmpc/c_api/job.h>
+#include <cbmpc/c_api/schnorr_mp.h>
 #include <cbmpc/core/error.h>
 #include <cbmpc/internal/crypto/base_ecc.h>
 
@@ -49,6 +51,59 @@ static void make_transports(const std::vector<std::shared_ptr<mpc_net_context_t>
 
 }  // namespace
 
+TEST(CApiEcdsaMpAc, ChangeAcRejectsAliasedOutputs) {
+  uint8_t sentinel = 0x5a;
+  cmem_t output{&sentinel, 1};
+
+  EXPECT_EQ(cbmpc_ecdsa_mp_change_ac(nullptr, CBMPC_CURVE_SECP256K1, cmem_t{nullptr, 0}, nullptr, nullptr, nullptr, 0,
+                                     &output, &output),
+            E_BADARG);
+  EXPECT_EQ(output.data, &sentinel);
+  EXPECT_EQ(output.size, 1);
+}
+
+TEST(CApiChangeAc, RejectsInputOutputBufferOverlaps) {
+  using change_ac_fn_t =
+      cbmpc_error_t (*)(const cbmpc_mp_job_t*, cbmpc_curve_id_t, cmem_t, const cbmpc_access_structure_t*,
+                        const cbmpc_access_structure_t*, const char* const*, int, cmem_t*, cmem_t*);
+  struct test_case_t {
+    change_ac_fn_t change_ac;
+    cbmpc_curve_id_t curve;
+  };
+  const test_case_t test_cases[] = {
+      {cbmpc_ecdsa_mp_change_ac, CBMPC_CURVE_SECP256K1},
+      {cbmpc_eddsa_mp_change_ac, CBMPC_CURVE_ED25519},
+      {cbmpc_schnorr_mp_change_ac, CBMPC_CURVE_SECP256K1},
+  };
+
+  for (const auto& test_case : test_cases) {
+    uint8_t old_storage[8] = {};
+    uint8_t sid_sentinel = 0x5a;
+    const cmem_t old_key{old_storage + 2, 4};
+    cmem_t new_key_output{old_storage, 4};
+    cmem_t sid_output{&sid_sentinel, 1};
+
+    EXPECT_EQ(test_case.change_ac(nullptr, test_case.curve, old_key, nullptr, nullptr, nullptr, 0, &new_key_output,
+                                  &sid_output),
+              E_BADARG);
+    EXPECT_EQ(new_key_output.data, old_storage);
+    EXPECT_EQ(new_key_output.size, 4);
+    EXPECT_EQ(sid_output.data, &sid_sentinel);
+    EXPECT_EQ(sid_output.size, 1);
+
+    uint8_t key_sentinel = 0xa5;
+    new_key_output = cmem_t{&key_sentinel, 1};
+    sid_output = cmem_t{old_storage + 3, 2};
+    EXPECT_EQ(test_case.change_ac(nullptr, test_case.curve, old_key, nullptr, nullptr, nullptr, 0, &new_key_output,
+                                  &sid_output),
+              E_BADARG);
+    EXPECT_EQ(new_key_output.data, &key_sentinel);
+    EXPECT_EQ(new_key_output.size, 1);
+    EXPECT_EQ(sid_output.data, old_storage + 3);
+    EXPECT_EQ(sid_output.size, 2);
+  }
+}
+
 TEST(CApiEcdsaMpAc, ComplexAccess_DkgRefreshSign4p) {
   constexpr int n = 4;
 
@@ -88,6 +143,23 @@ TEST(CApiEcdsaMpAc, ComplexAccess_DkgRefreshSign4p) {
   // DKG quorum must satisfy the access structure. Use {p0, p1, p2}.
   const char* dkg_quorum[] = {"p0", "p1", "p2"};
 
+  {
+    uint8_t caller_sid_byte = 1;
+    const cbmpc_mp_job_t job = {
+        /*self=*/0,
+        /*party_names=*/party_names,
+        /*party_names_count=*/n,
+        /*transport=*/&transports[0],
+    };
+    cmem_t rejected_key{nullptr, 0};
+    cmem_t rejected_sid{nullptr, 0};
+    EXPECT_EQ(cbmpc_ecdsa_mp_dkg_ac(&job, CBMPC_CURVE_SECP256K1, cmem_t{&caller_sid_byte, 1}, &ac, dkg_quorum,
+                                    /*quorum_party_names_count=*/3, &rejected_key, &rejected_sid),
+              E_BADARG);
+    EXPECT_EQ(rejected_key.data, nullptr);
+    EXPECT_EQ(rejected_sid.data, nullptr);
+  }
+
   std::vector<cmem_t> key_blobs(n, cmem_t{nullptr, 0});
   std::vector<cmem_t> sids(n, cmem_t{nullptr, 0});
   std::vector<cbmpc_error_t> rvs;
@@ -122,6 +194,23 @@ TEST(CApiEcdsaMpAc, ComplexAccess_DkgRefreshSign4p) {
     ASSERT_EQ(cbmpc_ecdsa_mp_get_public_key_compressed(key_blobs[static_cast<size_t>(i)], &pub_i), CBMPC_SUCCESS);
     expect_eq(pub_i, pub0);
     cbmpc_cmem_free(pub_i);
+  }
+
+  {
+    uint8_t caller_sid_byte = 1;
+    const cbmpc_mp_job_t job = {
+        /*self=*/0,
+        /*party_names=*/party_names,
+        /*party_names_count=*/n,
+        /*transport=*/&transports[0],
+    };
+    cmem_t rejected_key{nullptr, 0};
+    cmem_t rejected_sid{nullptr, 0};
+    EXPECT_EQ(cbmpc_ecdsa_mp_refresh_ac(&job, cmem_t{&caller_sid_byte, 1}, key_blobs[0], &ac, dkg_quorum,
+                                        /*quorum_party_names_count=*/3, &rejected_sid, &rejected_key),
+              E_BADARG);
+    EXPECT_EQ(rejected_key.data, nullptr);
+    EXPECT_EQ(rejected_sid.data, nullptr);
   }
 
   const buf_t pub_buf(pub0.data, pub0.size);
@@ -232,7 +321,38 @@ TEST(CApiEcdsaMpAc, ComplexAccess_DkgRefreshSign4p) {
     cbmpc_cmem_free(pub_i);
   }
 
-  const cmem_t quorum_b_new_key_blobs[] = {new_key_blobs[0], new_key_blobs[1], new_key_blobs[3]};
+  // Exercise the public change-AC wrapper. Keeping the same structure here
+  // isolates wrapper/output behavior; the C++ API test covers adding and
+  // removing parties.
+  std::vector<cmem_t> changed_key_blobs(n, cmem_t{nullptr, 0});
+  std::vector<cmem_t> change_sids(n, cmem_t{nullptr, 0});
+  run_mp(
+      peers,
+      [&](int i) {
+        const cbmpc_mp_job_t job = {
+            /*self=*/i,
+            /*party_names=*/party_names,
+            /*party_names_count=*/n,
+            /*transport=*/&transports[static_cast<size_t>(i)],
+        };
+        return cbmpc_ecdsa_mp_change_ac(&job, CBMPC_CURVE_SECP256K1, new_key_blobs[static_cast<size_t>(i)], &ac, &ac,
+                                        quorum_b,
+                                        /*quorum_party_names_count=*/3, &changed_key_blobs[static_cast<size_t>(i)],
+                                        &change_sids[static_cast<size_t>(i)]);
+      },
+      rvs);
+  for (auto rv : rvs) ASSERT_EQ(rv, CBMPC_SUCCESS);
+  ASSERT_GT(change_sids[0].size, 0);
+  for (int i = 1; i < n; i++) expect_eq(change_sids[0], change_sids[static_cast<size_t>(i)]);
+  for (int i = 0; i < n; i++) {
+    cmem_t pub_i{nullptr, 0};
+    ASSERT_EQ(cbmpc_ecdsa_mp_get_public_key_compressed(changed_key_blobs[static_cast<size_t>(i)], &pub_i),
+              CBMPC_SUCCESS);
+    expect_eq(pub_i, pub0);
+    cbmpc_cmem_free(pub_i);
+  }
+
+  const cmem_t quorum_b_new_key_blobs[] = {changed_key_blobs[0], changed_key_blobs[1], changed_key_blobs[3]};
 
   {
     std::vector<std::shared_ptr<mpc_net_context_t>> sign_peers;
@@ -266,6 +386,8 @@ TEST(CApiEcdsaMpAc, ComplexAccess_DkgRefreshSign4p) {
   }
 
   cbmpc_cmem_free(pub0);
+  for (auto m : change_sids) cbmpc_cmem_free(m);
+  for (auto m : changed_key_blobs) cbmpc_cmem_free(m);
   for (auto m : refresh_sids) cbmpc_cmem_free(m);
   for (auto m : new_key_blobs) cbmpc_cmem_free(m);
   for (auto m : sids) cbmpc_cmem_free(m);
@@ -893,4 +1015,69 @@ TEST_F(CApiEcdsaMpAcNegWithBlobs, NegRefreshAcNegativeQuorumCount) {
   cmem_t out_new{nullptr, 0};
   EXPECT_EQ(cbmpc_ecdsa_mp_refresh_ac(&job, cmem_t{nullptr, 0}, blobs_[0], &ac, quorum, -1, &sid_out, &out_new),
             E_BADARG);
+}
+
+// ===========================================================================
+// Sign AC with an explicit protocol selector
+// ===========================================================================
+
+TEST(CApiEcdsaMpAc, SignAcUsingEachProtocol) {
+  std::vector<cmem_t> blobs;
+  capi_generate_mp_ac_key_blobs(CBMPC_CURVE_SECP256K1, 4, blobs);
+  ASSERT_EQ(blobs.size(), 4u);
+
+  cmem_t pub{nullptr, 0};
+  ASSERT_EQ(cbmpc_ecdsa_mp_get_public_key_compressed(blobs[0], &pub), CBMPC_SUCCESS);
+  coinbase::crypto::ecc_point_t Q;
+  ASSERT_EQ(Q.from_bin(coinbase::crypto::curve_secp256k1, buf_t(pub.data, pub.size)), SUCCESS);
+  const coinbase::crypto::ecc_pub_key_t verify_key(Q);
+
+  const auto ac = make_simple_ac_2of4();
+  // A quorum that differs from the DKG quorum {p0, p1}.
+  const char* quorum[] = {"p0", "p2"};
+  const cmem_t quorum_blobs[] = {blobs[0], blobs[2]};
+
+  uint8_t msg_hash_bytes[32];
+  for (int i = 0; i < 32; i++) msg_hash_bytes[i] = static_cast<uint8_t>(0x50 + i);
+  const cmem_t msg_hash = {msg_hash_bytes, 32};
+
+  for (uint32_t protocol : {static_cast<uint32_t>(CBMPC_ECDSA_MP_SIGNING_PROTOCOL_CB_DKLS),
+                            static_cast<uint32_t>(CBMPC_ECDSA_MP_SIGNING_PROTOCOL_HLNR)}) {
+    SCOPED_TRACE(protocol);
+    std::vector<std::shared_ptr<mpc_net_context_t>> sign_peers;
+    make_peers(2, sign_peers);
+    std::vector<transport_ctx_t> sign_ctxs;
+    std::vector<cbmpc_transport_t> sign_transports;
+    make_transports(sign_peers, sign_ctxs, sign_transports);
+
+    std::vector<cmem_t> sigs(2, cmem_t{nullptr, 0});
+    std::vector<cbmpc_error_t> rvs;
+    run_mp(
+        sign_peers,
+        [&](int i) {
+          const cbmpc_mp_job_t job = {i, quorum, 2, &sign_transports[static_cast<size_t>(i)]};
+          return cbmpc_ecdsa_mp_sign_ac_using_protocol(&job, quorum_blobs[i], &ac, msg_hash, /*sig_receiver=*/0,
+                                                       protocol, &sigs[static_cast<size_t>(i)]);
+        },
+        rvs);
+    for (auto rv : rvs) ASSERT_EQ(rv, CBMPC_SUCCESS);
+    ASSERT_GT(sigs[0].size, 0);
+    EXPECT_EQ(sigs[1].data, nullptr);
+    EXPECT_EQ(verify_key.verify(buf_t(msg_hash_bytes, 32), buf_t(sigs[0].data, sigs[0].size)), SUCCESS);
+    for (auto m : sigs) cbmpc_cmem_free(m);
+  }
+
+  // An unknown selector is rejected and a caller-owned output is reset, not freed.
+  {
+    const cbmpc_mp_job_t job = {0, quorum, 2, &noop_transport};
+    uint8_t sentinel = 0;
+    cmem_t sig{&sentinel, 1};
+    EXPECT_EQ(cbmpc_ecdsa_mp_sign_ac_using_protocol(&job, quorum_blobs[0], &ac, msg_hash, 0, /*protocol=*/99u, &sig),
+              E_BADARG);
+    EXPECT_EQ(sig.data, nullptr);
+    EXPECT_EQ(sig.size, 0);
+  }
+
+  cbmpc_cmem_free(pub);
+  for (auto m : blobs) cbmpc_cmem_free(m);
 }

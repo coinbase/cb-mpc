@@ -115,6 +115,10 @@ error_t sign_batch(job_2p_t& job, key_t& key, const std::vector<mem_t>& msgs, st
   std::vector<buf_t> candidate_sigs(n_sigs);
   if (job.is_p1()) {
     if (s2.size() != size_t(n_sigs)) return coinbase::error(E_CRYPTO, "schnorr_2p: inconsistent batch size (s2)");
+    // Peer-supplied shares must be canonical before they reach mod_t arithmetic (fast paths assume [0, q)).
+    for (int i = 0; i < n_sigs; i++) {
+      if (!s2[i].is_in_range_of(q)) return coinbase::error(E_CRYPTO, "schnorr_2p: s2 out of range");
+    }
     for (int i = 0; i < n_sigs; i++) {
       bn_t s, s1;
       MODULO(q) {

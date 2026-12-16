@@ -13,6 +13,17 @@ using namespace coinbase::mpc;
 
 namespace {
 constexpr int RSA_KEY_BITS = 2048;
+
+// RSA key generation is very expensive; generate one key lazily and reuse it
+// (copies are cheap deep-copies) across benchmark repetitions.
+const crypto::rsa_prv_key_t& cached_rsa_prv_key() {
+  static crypto::rsa_prv_key_t* key = [] {
+    auto* k = new crypto::rsa_prv_key_t();
+    k->generate(RSA_KEY_BITS);
+    return k;
+  }();
+  return *key;
+}
 }  // namespace
 
 static void BM_PVE_Encrypt(benchmark::State& state) {
@@ -31,7 +42,7 @@ static void BM_PVE_Encrypt(benchmark::State& state) {
   crypto::ecc_pub_key_t ecc_pub_key;
 
   if (state.range(0) == 0) {
-    rsa_prv_key.generate(RSA_KEY_BITS);
+    rsa_prv_key = cached_rsa_prv_key();
     rsa_pub_key = rsa_prv_key.pub();
     base_pke = &pve_base_pke_rsa();
     ek = pve_keyref(rsa_pub_key);
@@ -66,7 +77,7 @@ static void BM_PVE_Verify(benchmark::State& state) {
   crypto::ecc_pub_key_t ecc_pub_key;
 
   if (state.range(0) == 0) {
-    rsa_prv_key.generate(RSA_KEY_BITS);
+    rsa_prv_key = cached_rsa_prv_key();
     rsa_pub_key = rsa_prv_key.pub();
     base_pke = &pve_base_pke_rsa();
     ek = pve_keyref(rsa_pub_key);
@@ -102,7 +113,7 @@ static void BM_PVE_Decrypt(benchmark::State& state) {
   crypto::ecc_pub_key_t ecc_pub_key;
 
   if (state.range(0) == 0) {
-    rsa_prv_key.generate(RSA_KEY_BITS);
+    rsa_prv_key = cached_rsa_prv_key();
     rsa_pub_key = rsa_prv_key.pub();
     base_pke = &pve_base_pke_rsa();
     ek = pve_keyref(rsa_pub_key);
@@ -145,7 +156,7 @@ static void BM_PVE_Batch_Encrypt(benchmark::State& state) {
   crypto::ecc_pub_key_t ecc_pub_key;
 
   if (state.range(0) == 0) {
-    rsa_prv_key.generate(RSA_KEY_BITS);
+    rsa_prv_key = cached_rsa_prv_key();
     rsa_pub_key = rsa_prv_key.pub();
     base_pke = &pve_base_pke_rsa();
     ek = pve_keyref(rsa_pub_key);
@@ -187,7 +198,7 @@ static void BM_PVE_Batch_Verify(benchmark::State& state) {
   crypto::ecc_pub_key_t ecc_pub_key;
 
   if (state.range(0) == 0) {
-    rsa_prv_key.generate(RSA_KEY_BITS);
+    rsa_prv_key = cached_rsa_prv_key();
     rsa_pub_key = rsa_prv_key.pub();
     base_pke = &pve_base_pke_rsa();
     ek = pve_keyref(rsa_pub_key);
@@ -226,7 +237,7 @@ static void BM_PVE_Batch_Decrypt(benchmark::State& state) {
   crypto::ecc_pub_key_t ecc_pub_key;
 
   if (state.range(0) == 0) {
-    rsa_prv_key.generate(RSA_KEY_BITS);
+    rsa_prv_key = cached_rsa_prv_key();
     rsa_pub_key = rsa_prv_key.pub();
     base_pke = &pve_base_pke_rsa();
     ek = pve_keyref(rsa_pub_key);

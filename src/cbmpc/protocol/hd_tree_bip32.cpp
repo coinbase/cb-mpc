@@ -39,4 +39,13 @@ bool bip32_path_t::has_duplicate(const std::vector<bip32_path_t>& paths) {
   return false;
 }
 
+bool bip32_path_t::has_hardened_index(const std::vector<bip32_path_t>& paths) {
+  for (const bip32_path_t& path : paths) {
+    for (const uint32_t index : path.indices) {
+      if (index & hardened_bit) return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace coinbase::mpc

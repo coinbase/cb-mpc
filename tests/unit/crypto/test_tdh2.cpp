@@ -290,6 +290,50 @@ TEST_F(TDH2, PartialDecryptionSerializationAndTamperChecks) {
   EXPECT_ER(bad_proof.check_partial_decryption_helper(pub_shares[0], ciphertext, curve_p256));
 }
 
+TEST_F(TDH2, PartialDecryptionRejectsShareForgedByChoosingR1AfterChallenge) {
+  constexpr int n = 2;
+  public_key_t enc_key;
+  crypto::tdh2::pub_shares_t pub_shares;
+  std::vector<private_share_t> dec_shares;
+  testutils::generate_additive_shares(n, enc_key, pub_shares, dec_shares, curve_p256);
+  const auto& G = curve_p256.generator();
+  const mod_t& q = curve_p256.order();
+  const bn_t& x = dec_shares[0].x;
+
+  const bn_t s = curve_p256.get_random_value();
+  const bn_t a = curve_p256.get_random_value();
+  const bn_t b = curve_p256.get_random_value();
+  const ecc_point_t Zi = s * G;
+  const ecc_point_t forged_Xi = a * G;
+  const ecc_point_t Yi = b * G;
+  const bn_t ei = ro::hash_number(forged_Xi, Yi, Zi).mod(q);
+  bn_t fi, r;
+  MODULO(q) fi = s + ei * x;
+  MODULO(q) r = (b + ei * a) / fi;
+
+  const buf_t label = buf_t("tdh2-label");
+  const buf_t iv = bn_t(0x1234).to_bin(iv_size);
+  const ciphertext_t ciphertext = enc_key.encrypt(buf_t("attacker-plaintext"), label, r, bn_t(7), iv);
+  ASSERT_OK(ciphertext.verify(enc_key, label));
+
+  partial_decryption_t forged;
+  forged.rid = dec_shares[0].rid;
+  forged.Xi = forged_Xi;
+  forged.ei = ei;
+  forged.fi = fi;
+  ASSERT_EQ(fi * ciphertext.R1 - ei * forged_Xi, Yi);
+  ASSERT_EQ(fi * G - ei * pub_shares[0], Zi);
+  ASSERT_NE(forged_Xi, x * ciphertext.R1);
+
+  EXPECT_ER(forged.check_partial_decryption_helper(pub_shares[0], ciphertext, curve_p256));
+
+  partial_decryptions_t partials(n);
+  partials[0] = forged;
+  ASSERT_OK(dec_shares[1].decrypt(ciphertext, label, partials[1]));
+  buf_t decrypted;
+  EXPECT_ER(combine_additive(enc_key, pub_shares, label, partials, ciphertext, decrypted));
+}
+
 TEST_F(TDH2, CombineAdditiveRejectsForgedPublicShareContext) {
   constexpr int n = 3;
   const bn_t victim_x = curve_p256.get_random_value();

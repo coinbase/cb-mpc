@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,15 @@ namespace coinbase::api::detail {
 inline constexpr int MAX_OPAQUE_BLOB_SIZE = 1 * 1024 * 1024;       // 1 MiB
 inline constexpr int MAX_CIPHERTEXT_BLOB_SIZE = 64 * 1024 * 1024;  // 64 MiB
 inline constexpr int MAX_MESSAGE_DIGEST_SIZE = 64;                 // 64 bytes (e.g., SHA-512 / SHA3-512)
+
+inline bool memory_ranges_overlap(mem_t a, mem_t b) noexcept {
+  if (!a.data || !b.data || a.size <= 0 || b.size <= 0) return false;
+
+  const std::uintptr_t a_begin = reinterpret_cast<std::uintptr_t>(a.data);
+  const std::uintptr_t b_begin = reinterpret_cast<std::uintptr_t>(b.data);
+  if (a_begin <= b_begin) return static_cast<std::uintptr_t>(a.size) > b_begin - a_begin;
+  return static_cast<std::uintptr_t>(b.size) > a_begin - b_begin;
+}
 
 // Validate the basic invariants of a mem_t passed into the public API.
 //

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <gtest/gtest.h>
 
 #include <cbmpc/internal/crypto/base.h>
@@ -7,10 +8,6 @@
 
 using namespace coinbase;
 using namespace coinbase::crypto;
-
-namespace coinbase::crypto {
-extern "C" int BN_cmpCT(const BIGNUM* a, const BIGNUM* b);
-}
 
 namespace {
 
@@ -98,6 +95,52 @@ TEST(BigNumber, Multiplication) {
   EXPECT_EQ(bn_t(-123) * bn_t(-456), 56088);
   EXPECT_EQ(bn_t(1) * bn_t(1000), 1000);
   EXPECT_EQ(bn_t(999) * bn_t(0), 0);
+}
+
+TEST(BigNumber, ConditionalAssignment) {
+  const mod_t& q = curve_secp256k1.order();
+  const bn_t original = bn_t::rand(q);
+  const bn_t replacement = bn_t::rand(q);
+
+  bn_t value = original;
+  value.cnd_assign_256bit(false, replacement);
+  EXPECT_EQ(value, original);
+  value.cnd_assign_256bit(true, replacement);
+  EXPECT_EQ(value, replacement);
+
+  // Selecting into a zero accumulator, as done for secret choice bits.
+  bn_t selected;
+  selected.cnd_assign_256bit(true, q.value() - 1);
+  EXPECT_EQ(selected, q.value() - 1);
+
+  // Values wider than 256 bits are rejected rather than silently truncated.
+  const bn_t wide = bn_t(1) << 300;
+  EXPECT_THROW(value.cnd_assign_256bit(true, wide), coinbase::assertion_failed_t);
+}
+
+TEST(BigNumber, UpdateHash256bitIsFixedWidthLittleEndian) {
+  struct recorder_t {
+    buf_t bytes;
+    void update(mem_t data) { bytes = bytes + data; }
+  };
+
+  // Leading zero bytes are still fed, so the hashed length never depends on the value.
+  recorder_t one;
+  bn_t(1).update_hash_256bit(one);
+  ASSERT_EQ(one.bytes.size(), 32);
+  EXPECT_EQ(one.bytes[0], 1);
+  for (int i = 1; i < 32; i++) EXPECT_EQ(one.bytes[i], 0);
+
+  const mod_t& q = curve_secp256k1.order();
+  const bn_t x = q.value() - 1;
+  recorder_t large;
+  x.update_hash_256bit(large);
+  buf_t big_endian = x.to_bin(32);
+  std::reverse(big_endian.data(), big_endian.data() + big_endian.size());
+  EXPECT_EQ(large.bytes, big_endian);
+
+  EXPECT_THROW(bn_t(-1).update_hash_256bit(one), coinbase::assertion_failed_t);
+  EXPECT_THROW((bn_t(1) << 300).update_hash_256bit(one), coinbase::assertion_failed_t);
 }
 
 TEST(BigNumber, GCD) {
@@ -252,13 +295,16 @@ TEST(BigNumber, FromHexRejectsInvalidInput) {
   EXPECT_ER(bn_t::from_hex(nullptr, result));
 }
 
-TEST(BigNumber, CompareMatchesOpenSSL) {
+TEST(BigNumber, LessEqualMatchOpenSSL) {
   auto expect_cmp = [](const bn_t& a, const bn_t& b) {
-    int ct = bn_t::compare(a, b);
-    int ref = BN_cmp((const BIGNUM*)a, (const BIGNUM*)b);
-    EXPECT_EQ((ct < 0), (ref < 0));
-    EXPECT_EQ((ct == 0), (ref == 0));
-    EXPECT_EQ((ct > 0), (ref > 0));
+    BIGNUM av = a, bv = b;
+    int ref = BN_cmp(&av, &bv);
+    EXPECT_EQ(a < b, ref < 0);
+    EXPECT_EQ(a == b, ref == 0);
+    EXPECT_EQ(a != b, ref != 0);
+    EXPECT_EQ(a > b, ref > 0);
+    EXPECT_EQ(a <= b, ref <= 0);
+    EXPECT_EQ(a >= b, ref >= 0);
   };
 
   // Same sign / positive
@@ -266,30 +312,22 @@ TEST(BigNumber, CompareMatchesOpenSSL) {
   expect_cmp(bn_t(1), bn_t(2));
   expect_cmp(bn_t(2), bn_t(1));
 
-  // Mixed sign
-  expect_cmp(bn_t(-1), bn_t(0));
-  expect_cmp(bn_t(0), bn_t(-1));
-  expect_cmp(bn_t(-5), bn_t(7));
-  expect_cmp(bn_t(7), bn_t(-5));
+  // Mixed-sign ordering requires a variable-time scope.
+  {
+    vartime_scope_t vartime_scope;
+    expect_cmp(bn_t(-1), bn_t(0));
+    expect_cmp(bn_t(0), bn_t(-1));
+    expect_cmp(bn_t(-5), bn_t(7));
+    expect_cmp(bn_t(7), bn_t(-5));
+  }
 
   // Both negative (this is where a naive magnitude compare is wrong)
   expect_cmp(bn_t(-1), bn_t(-2));
   expect_cmp(bn_t(-2), bn_t(-1));
 
   // Multi-limb pattern similar to the report (constructed via shifts/adds).
-  bn_t a;
-  BN_zero(a);
-  BN_set_word(a, (BN_ULONG)2);
-  BN_lshift(a, a, 64);
-  BN_add_word(a, (BN_ULONG)0);
-  BN_set_negative(a, 1);
-
-  bn_t b;
-  BN_zero(b);
-  BN_set_word(b, (BN_ULONG)1);
-  BN_lshift(b, b, 64);
-  BN_add_word(b, (BN_ULONG)0xFFFFFFFFFFFFFFFFULL);
-  BN_set_negative(b, 1);
+  bn_t a = -(bn_t(1) << 65);        // -(2 * 2^64)
+  bn_t b = -((bn_t(1) << 65) - 1);  // -(2^64 + (2^64 - 1))
 
   expect_cmp(a, b);
   expect_cmp(b, a);
@@ -364,39 +402,7 @@ TEST(BigNumber, ConvertDeserializeOversizedNoThrow) {
   EXPECT_EQ(reader.get_offset(), header_size);
 }
 
-TEST(BigNumber, ConstantTimeCompareCWrapper) {
-  const bn_t five = 5;
-  const bn_t seven = 7;
-  const bn_t neg_five = -5;
-  const bn_t neg_seven = -7;
-
-  EXPECT_EQ(BN_cmpCT(nullptr, nullptr), 0);
-  EXPECT_EQ(BN_cmpCT((const BIGNUM*)five, nullptr), -1);
-  EXPECT_EQ(BN_cmpCT(nullptr, (const BIGNUM*)five), 1);
-
-  EXPECT_EQ(BN_cmpCT((const BIGNUM*)five, (const BIGNUM*)five), 0);
-  EXPECT_LT(BN_cmpCT((const BIGNUM*)five, (const BIGNUM*)seven), 0);
-  EXPECT_GT(BN_cmpCT((const BIGNUM*)seven, (const BIGNUM*)five), 0);
-  EXPECT_GT(BN_cmpCT((const BIGNUM*)neg_five, (const BIGNUM*)neg_seven), 0);
-}
-
 TEST(BigNumber, BinarySignAndOperatorHelpers) {
-  const bn_t value = bn_t::from_hex("010203");
-  EXPECT_EQ(bn_to_buf(value), value.to_bin());
-  EXPECT_EQ(bn_to_buf(value, 5), bn_t::from_hex("0000010203").to_bin(5));
-  EXPECT_EQ(bn_to_buf(value, 2), value.to_bin());
-
-  bn_t assigned;
-  assigned = (const BIGNUM*)value;
-  EXPECT_EQ(assigned, value);
-
-  uint64_t limbs[2] = {0x0807060504030201ULL, 0x100f0e0d0c0b0a09ULL};
-  bn_t attached;
-  attached.attach(limbs, 2);
-  EXPECT_EQ(attached.to_bin(16), bn_t::from_hex("100f0e0d0c0b0a090807060504030201").to_bin(16));
-  attached.detach();
-  EXPECT_EQ(attached, 0);
-
   bn_t min_int64;
   min_int64.set_int64(INT64_MIN);
   EXPECT_EQ(min_int64.get_int64(), INT64_MIN);
@@ -427,10 +433,13 @@ TEST(BigNumber, BinarySignAndOperatorHelpers) {
   EXPECT_EQ(arithmetic, 12);
   arithmetic *= 7;
   EXPECT_EQ(arithmetic, 84);
-  arithmetic /= 6;
-  EXPECT_EQ(arithmetic, 14);
-  arithmetic /= bn_t(2);
-  EXPECT_EQ(arithmetic, 7);
+  {
+    vartime_scope_t vt;
+    arithmetic /= 6;
+    EXPECT_EQ(arithmetic, 14);
+    arithmetic /= bn_t(2);
+    EXPECT_EQ(arithmetic, 7);
+  }
   arithmetic %= q;
   EXPECT_EQ(arithmetic, 7);
 

@@ -30,11 +30,16 @@ rsa_components_t get_components(const rsa_prv_key_t& key) {
 
   {
     vartime_scope_t scope;
-    cb_assert(BN_mod_inverse(components.d, components.e, phi, bn_t::thread_local_storage_bn_ctx()));
-    cb_assert(BN_mod_inverse(components.qinv, components.q, components.p, bn_t::thread_local_storage_bn_ctx()));
+    BIGNUM ev = components.e, phiv = phi, qv = components.q, pv = components.p;
+    scoped_ptr_t<BIGNUM> d = BN_mod_inverse(nullptr, &ev, &phiv, bn_t::thread_local_storage_bn_ctx());
+    cb_assert(d);
+    components.d = bn_t::make(d);
+    scoped_ptr_t<BIGNUM> qinv = BN_mod_inverse(nullptr, &qv, &pv, bn_t::thread_local_storage_bn_ctx());
+    cb_assert(qinv);
+    components.qinv = bn_t::make(qinv);
+    components.dp = components.d % p_minus_1;
+    components.dq = components.d % q_minus_1;
   }
-  bn_t::div(components.d, p_minus_1, &components.dp);
-  bn_t::div(components.d, q_minus_1, &components.dq);
 
   return components;
 }
@@ -208,17 +213,19 @@ TEST(RSA, PrivateKeySettersReconstructUsableKeys) {
   const rsa_pub_key_t pub_key = original.pub();
   const rsa_components_t components = get_components(original);
 
+  BIGNUM nv = components.n, ev = components.e, dv = components.d, pv = components.p, qv = components.q,
+         dpv = components.dp, dqv = components.dq, qinvv = components.qinv;
+
   rsa_prv_key_t without_factors;
-  without_factors.set(components.n, components.e, components.d);
+  without_factors.set(&nv, &ev, &dv);
   expect_rsa_private_key_works(without_factors, pub_key);
 
   rsa_prv_key_t with_factors;
-  with_factors.set(components.n, components.e, components.d, components.p, components.q);
+  with_factors.set(&nv, &ev, &dv, &pv, &qv);
   expect_rsa_private_key_works(with_factors, pub_key);
 
   rsa_prv_key_t with_crt;
-  with_crt.set(components.n, components.e, components.d, components.p, components.q, components.dp, components.dq,
-               components.qinv);
+  with_crt.set(&nv, &ev, &dv, &pv, &qv, &dpv, &dqv, &qinvv);
   expect_rsa_private_key_works(with_crt, pub_key);
 }
 

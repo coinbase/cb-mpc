@@ -122,17 +122,25 @@ if(NOT DEFINED CBMPC_OPENSSL_ROOT)
   if(DEFINED ENV{CBMPC_OPENSSL_ROOT})
     set(CBMPC_OPENSSL_ROOT $ENV{CBMPC_OPENSSL_ROOT})
   else()
-    set(CBMPC_OPENSSL_ROOT "/usr/local/opt/openssl@3.6.4")
+    set(CBMPC_OPENSSL_ROOT "/usr/local/opt/openssl@4.0.3")
   endif()
 endif()
 
 set(_cbmpc_public_headers_smoke_src "${ROOT_DIR}/tests/public_headers_smoke.cpp")
 set(_cbmpc_public_headers_smoke_obj "${CMAKE_BINARY_DIR}/cbmpc_public_headers_smoke.o")
+set(_cbmpc_public_headers_smoke_compile_flags -std=c++17)
+if(CMAKE_CXX_FLAGS)
+  separate_arguments(_cbmpc_public_headers_smoke_extra_flags NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+  list(APPEND _cbmpc_public_headers_smoke_compile_flags ${_cbmpc_public_headers_smoke_extra_flags})
+endif()
+if(CMAKE_OSX_SYSROOT)
+  list(APPEND _cbmpc_public_headers_smoke_compile_flags -isysroot "${CMAKE_OSX_SYSROOT}")
+endif()
 
 add_custom_command(
   OUTPUT "${_cbmpc_public_headers_smoke_obj}"
   COMMAND "${CMAKE_CXX_COMPILER}"
-          -std=c++17
+          ${_cbmpc_public_headers_smoke_compile_flags}
           "-I${ROOT_DIR}/include"
           "-I${CBMPC_OPENSSL_ROOT}/include"
           -c "${_cbmpc_public_headers_smoke_src}"

@@ -7,6 +7,7 @@
 namespace coinbase::crypto {
 // clang-format off
 template<> void scoped_ptr_t<BN_CTX>       ::free(BN_CTX* ptr)       { BN_CTX_free(ptr);              }
+template<> void scoped_ptr_t<BIGNUM>       ::free(BIGNUM* ptr)       { BN_clear_free(ptr);           }
 template<> void scoped_ptr_t<EC_POINT>     ::free(EC_POINT* ptr)     { EC_POINT_clear_free(ptr);      }
 template<> void scoped_ptr_t<EVP_PKEY>     ::free(EVP_PKEY* ptr)     { EVP_PKEY_free(ptr);            }
 template<> void scoped_ptr_t<EVP_PKEY_CTX> ::free(EVP_PKEY_CTX* ptr) { EVP_PKEY_CTX_free(ptr);        }

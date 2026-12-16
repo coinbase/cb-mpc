@@ -9,6 +9,7 @@ target_sources(cbmpc_protocol  PRIVATE
 
   agree_random.cpp
   ot.cpp
+  random_vole.cpp
 
   pve_base.cpp
   pve.cpp
@@ -18,6 +19,8 @@ target_sources(cbmpc_protocol  PRIVATE
   ec_dkg.cpp
   ecdsa_2p.cpp
   ecdsa_mp.cpp
+  ecdsa_mp_hlnr.cpp
+  ecdsa_mp_cb_dkls.cpp
   schnorr_2p.cpp
   schnorr_mp.cpp
   eddsa.cpp

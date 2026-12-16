@@ -33,8 +33,8 @@ error_t dkg_additive(const coinbase::api::job_mp_t& job, curve_id curve, buf_t& 
 // - This is an n-party protocol (all parties in `job.party_names`
 //   participate), but only the provided `quorum_party_names` actively contribute
 //   to the generated key shares.
-// - `sid` is an in/out session id used by the protocol; callers may pass an
-//   empty buffer and let the protocol derive one.
+// - `sid` receives the session id derived by the protocol. Any previous
+//   contents are discarded.
 //
 // Output semantics match `dkg_additive()`.
 //
@@ -77,6 +77,12 @@ error_t combine_additive(mem_t public_key, const std::vector<mem_t>& public_shar
 // - `public_key`, `public_shares`, and `access_structure` must correspond to
 //   the same DKG operation. The public shares selected by the partial-
 //   decryption quorum must reconstruct to the public key.
+//
+// If any supplied partial decryption is invalid, the call fails without decrypting,
+// even when the remaining partials would satisfy the access structure. This is by
+// design: an invalid partial should pause recovery for investigation. Applications
+// that prefer automatic recovery can exclude suspect parties and retry with another
+// quorum.
 error_t combine_ac(const access_structure_t& access_structure, mem_t public_key,
                    const std::vector<std::string_view>& party_names, const std::vector<mem_t>& public_shares,
                    mem_t label, const std::vector<std::string_view>& partial_decryption_party_names,

@@ -20,7 +20,6 @@ class ecurve_secp256k1_t final : public ecurve_interface_t {
   bool is_infinity(const ecc_point_t& P) const override;
   void set_infinity(ecc_point_t& P) const override;
   bool equ_points(const ecc_point_t& P1, const ecc_point_t& P2) const override;
-  void set_ossl_point(ecc_point_t& P, const EC_POINT* point) const override;
 
   void invert_point(ecc_point_t& P) const override;
   void add(const ecc_point_t& P1, const ecc_point_t& P2, ecc_point_t& R) const override;
@@ -36,13 +35,10 @@ class ecurve_secp256k1_t final : public ecurve_interface_t {
   int to_bin(const ecc_point_t& P, byte_ptr out) const override;
   error_t from_bin(ecc_point_t& P, mem_t bin) const override;
   void get_coordinates(const ecc_point_t& P, bn_t& x, bn_t& y) const override;
-  static void get_coordinates(const std::vector<ecc_point_t>& P, std::vector<bn256_t>& x, std::vector<bn256_t>& y);
   bool hash_to_point(mem_t bin, ecc_point_t& Q) const override;
 
   buf_t pub_to_der(const ecc_pub_key_t& P) const override;
   buf_t prv_to_der(const ecc_prv_key_t& K) const override;
-  error_t pub_from_der(ecc_pub_key_t& P, mem_t der) const override;
-  error_t prv_from_der(ecc_prv_key_t& K, mem_t der) const override;
   error_t verify(const ecc_pub_key_t& P, mem_t hash, mem_t sig) const override;
   buf_t sign(const ecc_prv_key_t& K, mem_t hash) const override;
 

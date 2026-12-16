@@ -314,7 +314,7 @@ TEST_F(ECDSA2PC, Integer_Commit) {
 
   bn_t k1 = curve.get_random_value();
   bn_t k2 = curve.get_random_value();
-  bn_t k2_inv = q.inv(k2, mod_t::inv_algo_e::RandomMasking);
+  bn_t k2_inv = q.inv(k2);
 
   ecc_point_t Q1 = x1 * G;
   ecc_point_t Q2 = x2 * G;
@@ -383,7 +383,7 @@ TEST_F(ECDSA2PC, Integer_Commit_NullCurvePoint_Rejected) {
 
   bn_t k1 = curve.get_random_value();
   bn_t k2 = curve.get_random_value();
-  bn_t k2_inv = q.inv(k2, mod_t::inv_algo_e::RandomMasking);
+  bn_t k2_inv = q.inv(k2);
 
   ecc_point_t Q1 = x1 * G;
   ecc_point_t Q2 = x2 * G;

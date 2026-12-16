@@ -36,7 +36,7 @@ error_t dkg_ac(job_mp_t& job, ecurve_t curve, buf_t& sid, const crypto::ss::ac_t
 
 /**
  * @specs:
- * - ec-dkg-spec | EC-Refresh-Threshold-MP
+ * - ec-dkg-spec | EC-DKG-Threshold-Refresh-MP
  */
 error_t refresh_ac(job_mp_t& job, ecurve_t curve, buf_t& sid, const crypto::ss::ac_t ac,
                    const party_set_t& quorum_party_set, key_t& key, key_t& new_key);

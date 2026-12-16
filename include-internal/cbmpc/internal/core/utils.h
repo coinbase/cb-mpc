@@ -13,6 +13,7 @@ static std::mutex coutMutex;
 #endif
 
 #include <cstring>
+#include <iterator>
 #include <type_traits>
 
 #include <cbmpc/core/buf.h>
@@ -131,6 +132,13 @@ bool has(const Container& container, const Value& value) {
 template <typename Key, typename Value>
 bool has(const std::map<Key, Value>& map, const Key& value) {
   return map.find(value) != map.end();
+}
+
+template <typename Key, typename Value>
+std::set<Key> set_of_keys(const std::map<Key, Value>& map) {
+  std::set<Key> set;
+  std::transform(map.begin(), map.end(), std::inserter(set, set.end()), [](const auto& pair) { return pair.first; });
+  return set;
 }
 
 template <typename... ARGS, typename Func, std::size_t... Is>

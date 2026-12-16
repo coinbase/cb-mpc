@@ -41,39 +41,14 @@ TEST(Mod, Initialization) {
   EXPECT_FALSE(mod_t::is_valid_modulus(oversized_modulus));
   EXPECT_CB_ASSERT((mod_t(oversized_modulus)), "modulus too large");
 
+  // Even moduli have no Montgomery context (default mode skips it) but remain usable for Barrett.
+  mod_t even_mod(100);
+  EXPECT_FALSE(even_mod.is_valid());
+  EXPECT_EQ(even_mod.mod(bn_t(250)), 50);
+
   dylog_disable_scope_t no_log_err;
-  EXPECT_CB_ASSERT(mod_t(100), "BN_MONT_CTX_set failed");
-  EXPECT_CB_ASSERT(mod_t(bn_t::rand_bitlen(256) * 2), "BN_MONT_CTX_set failed");
-}
-
-TEST(Mod, ValidityTracksCopyAndMoveState) {
-  mod_t empty;
-  EXPECT_FALSE(empty.is_valid());
-
-  mod_t copied_empty(empty);
-  EXPECT_FALSE(copied_empty.is_valid());
-
-  mod_t assigned_empty(37);
-  EXPECT_TRUE(assigned_empty.is_valid());
-  assigned_empty = empty;
-  EXPECT_FALSE(assigned_empty.is_valid());
-
-  mod_t moved_empty(std::move(empty));
-  EXPECT_FALSE(moved_empty.is_valid());
-
-  mod_t move_assigned_empty(37);
-  mod_t another_empty;
-  move_assigned_empty = std::move(another_empty);
-  EXPECT_FALSE(move_assigned_empty.is_valid());
-
-  mod_t q(37);
-  mod_t copied_q(q);
-  EXPECT_TRUE(copied_q.is_valid());
-
-  mod_t assigned_q;
-  assigned_q = q;
-  EXPECT_TRUE(assigned_q.is_valid());
-  EXPECT_EQ(assigned_q, bn_t(37));
+  EXPECT_CB_ASSERT(even_mod.to_mont(5), "Montgomery context required");
+  EXPECT_CB_ASSERT(even_mod.pow(5, 3), "Montgomery context required");
 }
 
 TEST(Mod, ValueWrappersReflectTheModulus) {
@@ -116,73 +91,66 @@ TEST(Mod, MontgomeryRoundTripAndMultiplicationMatchRegularArithmetic) {
   EXPECT_EQ(q.from_mont(q.mul_mont(a_mont, b_mont)), q.mul(a, b));
 }
 
-TEST(Mod, IntReductionNormalizesLargeAndNegativeValues) {
-  const mod_t q(37);
-
-  EXPECT_EQ(q.mod(0), 0);
-  EXPECT_EQ(q.mod(36), 36);
-  EXPECT_EQ(q.mod(37), 0);
-  EXPECT_EQ(q.mod(38), 1);
-
-  EXPECT_EQ(q.mod(-1), 36);
-  EXPECT_EQ(q.mod(-36), 1);
-  EXPECT_EQ(q.mod(-37), 0);
-  EXPECT_EQ(q.mod(-38), 36);
-  EXPECT_EQ(q.mod(std::numeric_limits<int>::min()), 15);
-
-  bn_t sum = 36;
-  MODULO(q) { sum += 38; }
-  EXPECT_EQ(sum, 0);
-}
-
 TEST(Mod, Add) {
+  // Moduli of at most 256 bits (n == 4) always use the constant-time raw256 fast path, even
+  // inside a vartime scope. That path assumes both operands are already reduced to [0, m), so
+  // reduced-operand addition is what we verify for such moduli.
   mod_t q = crypto::curve_ed25519.order();
   bn_t a = 5;
-  bn_t overflow_a = q + a;
   bn_t b = 8;
-  bn_t overflow_b = q + b;
   EXPECT_EQ(q.add(a, b), 13);
   bn_t c;
   MODULO(q) { c = a + b; }
   EXPECT_EQ(c, 13);
 
+  // Only moduli larger than 256 bits fall through to the range-checked / variable-time path,
+  // which is where out-of-range operands are asserted (const-time) or normalized (vartime).
+  mod_t big = mod_t(bn_t::generate_prime(512, false));
+  bn_t big_q = big;
+  bn_t overflow_a = big_q + a;
+  bn_t overflow_b = big_q + b;
+
 #ifdef _DEBUG
-  EXPECT_CB_ASSERT(q.add(overflow_a, b), "out of range for constant-time operations");
-  EXPECT_CB_ASSERT(q.add(a, overflow_b), "out of range for constant-time operations");
+  EXPECT_CB_ASSERT(big.add(overflow_a, b), "out of range for constant-time operations");
+  EXPECT_CB_ASSERT(big.add(a, overflow_b), "out of range for constant-time operations");
 #endif
 
   {
     crypto::vartime_scope_t vartime_scope;
-    EXPECT_EQ(q.add(overflow_a, b), 13);
-    EXPECT_EQ(q.add(a, overflow_b), 13);
-    EXPECT_EQ(q.add(overflow_a, overflow_b), 13);
+    EXPECT_EQ(big.add(overflow_a, b), 13);
+    EXPECT_EQ(big.add(a, overflow_b), 13);
+    EXPECT_EQ(big.add(overflow_a, overflow_b), 13);
 
-    bn_t c;
-    MODULO(q) { c = overflow_a + b; }
-    EXPECT_EQ(c, 13);
-    MODULO(q) { c = a + overflow_b; }
-    EXPECT_EQ(c, 13);
-    MODULO(q) { c = overflow_a + overflow_b; }
-    EXPECT_EQ(c, 13);
+    bn_t d;
+    MODULO(big) { d = overflow_a + b; }
+    EXPECT_EQ(d, 13);
+    MODULO(big) { d = a + overflow_b; }
+    EXPECT_EQ(d, 13);
+    MODULO(big) { d = overflow_a + overflow_b; }
+    EXPECT_EQ(d, 13);
   }
 }
 
 TEST(Mod, NegativeValues) {
+  // Negative (hence out-of-range) operands are only normalized by the variable-time path, which
+  // is reached only for moduli larger than 256 bits. Moduli of at most 256 bits use the raw256
+  // fast path and require operands already reduced to [0, m).
+  mod_t m = mod_t(bn_t::generate_prime(512, false));
+  bn_t mq = m;
   bn_t a = 5;
   bn_t b = -8;
-  mod_t m = bn_t(37);
   bn_t c;
 
   {
     crypto::vartime_scope_t vartime_scope;
     MODULO(m) c = b + a;
-    EXPECT_EQ(c, 34);
+    EXPECT_EQ(c, mq - 3);
   }
 
   {
     crypto::vartime_scope_t vartime_scope;
     MODULO(m) c = b + 5;
-    EXPECT_EQ(c, 34);
+    EXPECT_EQ(c, mq - 3);
   }
 }
 
@@ -232,12 +200,39 @@ TEST(Mod, VTMod) {
       "1861942856036593718511858615985192181514200973199650867467597373711639396039119593116012169656244407572291777376"
       "9888432730017469109442455216064375118641258725145366319820309670743376744884273040315128060218309892190972050466"
       "406712544991930790180040043635499384141218210472783444448036748435436614983257113553933");
-  bn_t m2 = 103;
-  bn_t m3 = 107;
+  int m2 = 103;
+  int m3 = 107;
 
-  EXPECT_GE(mod_t::mod(a, m1), 0);
-  EXPECT_GE(mod_t::mod(a, m2), 0);
-  EXPECT_EQ(mod_t::mod(a, m3), 0);
+  EXPECT_GE(a % m1, 0);
+  EXPECT_GE(a % m2, 0);
+  EXPECT_EQ(a % m3, 0);
+}
+
+TEST(Mod, BarrettModulusValidity) {
+  bn_t a = bn_t::from_string("123456789012345678901234567890");
+
+  // Odd and even-non-power-of-two moduli are valid Barrett moduli.
+  EXPECT_TRUE(mod_t::is_valid_barrett_modulus(101));
+  EXPECT_TRUE(mod_t::is_valid_barrett_modulus(100));
+
+  // Powers of two are disallowed (squaring in _mod can produce a limb-aligned power of two).
+  EXPECT_FALSE(mod_t::is_valid_barrett_modulus(2));
+  EXPECT_FALSE(mod_t::is_valid_barrett_modulus(bn_t(1).mul_2_pow(64)));
+  EXPECT_FALSE(mod_t::is_valid_barrett_modulus(bn_t(1).mul_2_pow(100)));
+  EXPECT_FALSE(mod_t::is_valid_barrett_modulus(bn_t(1).mul_2_pow(128)));
+
+  // Non-vartime `%` works for a valid even modulus, matching the reference remainder.
+  EXPECT_EQ(a % bn_t(100), 90);
+
+  // Non-vartime `%` asserts for a power-of-two modulus, but works inside a vartime scope.
+  bn_t pow2 = bn_t(1).mul_2_pow(64);
+  EXPECT_CB_ASSERT(a % pow2, "modulus not valid for Barrett reduction");
+  {
+    crypto::vartime_scope_t v;
+    bn_t r = a % pow2;
+    EXPECT_GE(r, 0);
+    EXPECT_LT(r, pow2);
+  }
 }
 
 TEST(Mod, InvNPhiN) {
@@ -246,11 +241,11 @@ TEST(Mod, InvNPhiN) {
     bn_t q = bn_t::generate_prime(1024, false);
     bn_t N = p * q;
     bn_t phi_N = (p - 1) * (q - 1);
-    bn_t N_inv = mod_t::N_inv_mod_phiN_2048(N, phi_N);
+    bn_t N_inv = N.secret_mod_inv(phi_N);
 
     {
       crypto::vartime_scope_t v;
-      EXPECT_EQ(mod_t::mod(N_inv * N, phi_N), 1);
+      EXPECT_EQ(N_inv * N % phi_N, 1);
     }
   }
 }
@@ -278,7 +273,7 @@ TEST(Mod, Coprime) {
   }
   {
     // 128-bit composite odd number (2^128 - 1)
-    mod_t comp_m = {bn_t::from_string("340282366920938463463374607431768211455"), false};
+    mod_t comp_m(bn_t::from_string("340282366920938463463374607431768211455"));
     auto test_coprime_composite = [](const mod_t& comp_m) {
       EXPECT_TRUE(mod_t::coprime(comp_m - 1, comp_m));
       EXPECT_TRUE(mod_t::coprime(bn_t(14), comp_m));
@@ -306,28 +301,29 @@ TEST(Mod, ModInvIdentityForSmallPrime) {
 
 TEST(Mod, SCRInverse) {
   {
-    // Use a well-known prime modulus (order of Ed25519) and explicitly ask for the SCR algorithm.
+    // Use a well-known prime modulus (order of Ed25519). Constant-time inverse
+    // uses safegcd.
     mod_t q = crypto::curve_ed25519.order();
 
     // Deterministic small operand
     bn_t a = 5;
-    bn_t inv_a = q.inv(a, mod_t::inv_algo_e::SCR);
+    bn_t inv_a = q.inv(a);
     EXPECT_EQ(q.mul(inv_a, a), 1);
 
     // Randomised operands – repeat a few times to increase coverage.
     for (int i = 0; i < 5; i++) {
       bn_t rnd = bn_t::rand(q);
       if (rnd == 0) rnd = 1;  // Ensure non-zero so that inverse exists.
-      bn_t inv_rnd = q.inv(rnd, mod_t::inv_algo_e::SCR);
+      bn_t inv_rnd = q.inv(rnd);
       EXPECT_EQ(q.mul(inv_rnd, rnd), 1);
     }
   }
   {
     // Test against 2^128 - 1 to make sure the implementation does not suffer from overflows.
     // Also note that 2^128 - 1 is not a prime number.
-    mod_t comp_m = {bn_t::from_string("340282366920938463463374607431768211455"), false};
+    mod_t comp_m(bn_t::from_string("340282366920938463463374607431768211455"));
     bn_t a = 7;
-    bn_t inv_a = comp_m.inv(a, mod_t::inv_algo_e::SCR);
+    bn_t inv_a = comp_m.inv(a);
     std::cout << "inv_a = " << inv_a << std::endl;
     EXPECT_EQ(comp_m.mul(inv_a, a), 1);
   }

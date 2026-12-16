@@ -12,6 +12,17 @@ static thread_local paillier_t::rerand_e tls_rerand_mode = paillier_t::rerand_e:
 paillier_t::rerand_e paillier_t::rerand_scope_t::get() { return tls_rerand_mode; }
 void paillier_t::rerand_scope_t::set(paillier_t::rerand_e mode) { tls_rerand_mode = mode; }
 
+// Structural check only: returns true if `update_private()` can rebuild the CRT state from (N, p, q) without
+// tripping internal assertions. It does NOT certify a valid Paillier key: primality of p, q and the key size are not
+// checked (composite factors can pass, e.g. N = 255, p = 15, q = 17).
+// Checks: 1 < p, q < N and p * q == N (so p, q are odd, since N is), gcd(p, q) == 1 (q^2 invertible mod p^2), and
+// gcd(N, phi(N)) == 1 (phi(N) invertible mod N). The range checks come first so that untrusted factors cannot force
+// an arbitrarily large multiplication.
+static bool can_rebuild_private_state(const mod_t& N, const bn_t& p, const bn_t& q) {
+  if (!N.is_in_range(p) || !N.is_in_range(q) || p <= 1 || q <= 1) return false;
+  return p * q == N.value() && bn_t::gcd(p, q) == 1 && bn_t::gcd(N.value(), (p - 1) * (q - 1)) == 1;
+}
+
 void paillier_t::convert(coinbase::converter_t& converter) {
   converter.convert(has_private);
   converter.convert(N);
@@ -27,8 +38,12 @@ void paillier_t::convert(coinbase::converter_t& converter) {
       return;
     }
     if (has_private) {
-      // This path rebuilds a private key from serialized state without semantically validating `p`/`q`.
-      // It is intended for trusted local blobs.
+      // This path rebuilds a private key from serialized state. It is intended for trusted local blobs, but still
+      // rejects inconsistent factors so a malformed blob yields an error instead of an internal assertion.
+      if (!can_rebuild_private_state(N, p, q)) {
+        converter.set_error();
+        return;
+      }
       update_private();
     } else {
       // This path only rebuilds cached public state from the deserialized modulus.
@@ -46,7 +61,7 @@ void paillier_t::generate() {
   p = key.get_p();
   q = key.get_q();
 
-  N = mod_t(p * q, /* multiplicative_dense */ true);
+  N = mod_t(p * q);
 
   update_private();
   has_private = true;
@@ -56,7 +71,7 @@ void paillier_t::update_public() {
   // Internal helper: callers must ensure `N` has already been validated / constructed as a valid `mod_t`.
   // The untrusted-input boundary is handled by `create_pub()` or by `mod_t::convert()` during deserialization.
   // calculate N^2
-  NN = mod_t(N * N, /* multiplicative_dense */ true);
+  NN = mod_t(N * N);
 }
 
 void paillier_t::update_private() {
@@ -79,20 +94,14 @@ void paillier_t::update_private() {
   // Precompute N^{-1} mod 2^bit_size for constant-time L(u) extraction during decryption.
   // (See `paillier_t::decrypt` for details.)
   {
-    bn_t two_pow = bn_t(1) << bit_size;  // 2^2048
-    auto* inv = BN_mod_inverse(inv_N_mod_2k, N.value(), two_pow, bn_t::thread_local_storage_bn_ctx());
-    cb_assert(inv && "paillier_t::update_private: failed to invert N mod 2^bit_size");
+    vartime_scope_t scope;
+    bool ok = bn_t::mod_inv(inv_N_mod_2k, N.value(), bn_t(1) << bit_size);
+    cb_assert(ok && "paillier_t::update_private: failed to invert N mod 2^bit_size");
 
     constexpr int BN_ULONG_BITS = int(sizeof(BN_ULONG) * 8);
     static_assert(bit_size % BN_ULONG_BITS == 0, "Paillier bit_size must be BN_ULONG-word aligned");
     constexpr int k_words = bit_size / BN_ULONG_BITS;
-    BIGNUM& inv_bn = *(BIGNUM*)inv_N_mod_2k;
-    cb_assert(bn_wexpand(&inv_bn, k_words));
-    // Zero any unused high words and force a fixed-top representation so decrypt can read `d[0..k_words)`.
-    for (int i = inv_bn.top; i < k_words; i++) inv_bn.d[i] = 0;
-    inv_bn.top = k_words;
-    inv_bn.neg = 0;
-    inv_bn.flags |= BN_FLG_FIXED_TOP | BN_FLG_CONSTTIME;
+    inv_N_mod_2k.realloc(k_words);  // fixed width so decrypt can read limbs()[0..k_words)
   }
 
   // p^2
@@ -102,7 +111,7 @@ void paillier_t::update_private() {
   bn_t q_sqr = q * q;
 
   // (q^2)^-1 (p^2)
-  bn_t q_sqr_inverse = mod_t(p_sqr, /* multiplicative_dense */ true).inv(q_sqr);
+  bn_t q_sqr_inverse = mod_t(p_sqr).inv(q_sqr);
 
   // p^2 - p
   bn_t p_sqr_minus_p = p_sqr - p;
@@ -124,21 +133,21 @@ void paillier_t::update_private() {
     N_mod_q_sqr_minus_q = (p_minus_q + 1) * q;
   }
 
-  crt_dec.p = mod_t(p_sqr, /* multiplicative_dense */ true);
-  crt_dec.q = mod_t(q_sqr, /* multiplicative_dense */ true);
+  crt_dec.p = mod_t(p_sqr);
+  crt_dec.q = mod_t(q_sqr);
   crt_dec.dp = phi_N_mod_p_sqr_minus_p;
   crt_dec.dq = phi_N_mod_q_sqr_minus_q;
   crt_dec.qinv = q_sqr_inverse;
 
-  crt_enc.p = mod_t(p_sqr, /* multiplicative_dense */ true);
-  crt_enc.q = mod_t(q_sqr, /* multiplicative_dense */ true);
+  crt_enc.p = mod_t(p_sqr);
+  crt_enc.q = mod_t(q_sqr);
   crt_enc.dp = N_mod_p_sqr_minus_p;
   crt_enc.dq = N_mod_q_sqr_minus_q;
   crt_enc.qinv = q_sqr_inverse;
 }
 
 void paillier_t::create_prv(const bn_t& theN, const bn_t& theP, const bn_t& theQ) {
-  N = mod_t(theN, /* multiplicative_dense */ true);
+  N = mod_t(theN);
   p = theP;
   q = theQ;
   has_private = true;
@@ -148,7 +157,7 @@ void paillier_t::create_prv(const bn_t& theN, const bn_t& theP, const bn_t& theQ
 error_t paillier_t::create_pub(const bn_t& theN) {
   if (!mod_t::is_valid_modulus(theN)) return E_BADARG;
   if (theN.get_bits_count() > bit_size) return E_BADARG;
-  N = mod_t(theN, /* multiplicative_dense */ true);
+  N = mod_t(theN);
   has_private = false;
   update_public();
   return SUCCESS;
@@ -256,32 +265,23 @@ bn_t paillier_t::decrypt(const bn_t& src) const {
   static_assert(bit_size % BN_ULONG_BITS == 0, "Paillier bit_size must be BN_ULONG-word aligned");
   constexpr int k_words = bit_size / BN_ULONG_BITS;
 
-  const BIGNUM& c1_bn = *(const BIGNUM*)c1;
-  cb_assert(c1_bn.top >= 0);
+  const int c1_top = c1.significant_limbs();
+  const uint64_t* c1_d = c1.limbs();
 
-  // tmp_low = (c1 - 1) mod 2^k (little-endian words)
+  // tmp_low = (c1 - 1) mod 2^k
   BN_ULONG tmp_low[k_words];
-  BN_ULONG borrow = 1;
-  for (int i = 0; i < k_words; i++) {
-    BN_ULONG w = 0;
-    if (i < c1_bn.top) w = c1_bn.d[i];
-    tmp_low[i] = w - borrow;
-    borrow = (borrow && (w == 0)) ? 1 : 0;
-  }
+  for (int i = 0; i < k_words; i++) tmp_low[i] = (i < c1_top) ? c1_d[i] : 0;
+  BN_ULONG one[k_words] = {1};
+  bn_sub_words(tmp_low, tmp_low, one, k_words);
 
   // m1_words = tmp_low * inv_N_mod_2k mod 2^k
-  const BIGNUM& inv_bn = *(const BIGNUM*)inv_N_mod_2k;
-  cb_assert(inv_bn.top == k_words);
+  cb_assert(inv_N_mod_2k.n == k_words);
   BN_ULONG prod[k_words * 2];
-  bn_mul_normal(prod, tmp_low, k_words, inv_bn.d, k_words);
+  bn_mul_normal(prod, tmp_low, k_words, reinterpret_cast<const BN_ULONG*>(inv_N_mod_2k.limbs()), k_words);
 
   bn_t m1;
-  BIGNUM& m1_bn = *(BIGNUM*)m1;
-  cb_assert(bn_wexpand(&m1_bn, k_words));
-  std::copy(prod, prod + k_words, m1_bn.d);
-  m1_bn.top = k_words;
-  m1_bn.neg = 0;
-  m1_bn.flags |= BN_FLG_FIXED_TOP | BN_FLG_CONSTTIME;
+  std::copy(prod, prod + k_words, m1.alloc(k_words));
+  m1 = N.mod(m1);  // no-op for a valid key; keeps an inconsistent key from asserting below
 
   MODULO(N) m1 *= inv_phi_N;
   return m1;
@@ -304,7 +304,7 @@ bn_t paillier_t::rerand(const bn_t& cipher) const {
 bn_t paillier_t::get_cipher_randomness(const bn_t& plain, const bn_t& cipher) const {
   bn_t c;
   bn_t result;
-  bn_t temp = mod_t::N_inv_mod_phiN_2048(N, phi_N);  // temp = 1 / N mod phi_N
+  bn_t temp = N.value().secret_mod_inv(phi_N);  // temp = 1 / N mod phi_N
 
   MODULO(NN) { c = cipher / (plain * N + 1); }
 

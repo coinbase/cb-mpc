@@ -68,6 +68,22 @@ TEST(Mem, NullDataPositiveSizeIsSafe) {
 #endif
 }
 
+TEST(Mem, ViewIndexRangeAndSecureBzero) {
+  byte_t raw[] = {1, 2, 3, 4, 5};
+  const coinbase::mem_t view(raw, sizeof(raw));
+
+  EXPECT_EQ(view[2], 3);
+
+  const coinbase::mem_t middle = view.range(1, 3);
+  ASSERT_EQ(middle.size, 3);
+  EXPECT_EQ(middle[0], 2);
+  EXPECT_EQ(middle[2], 4);
+
+  coinbase::mem_t mutable_view(raw, sizeof(raw));
+  mutable_view.secure_bzero();
+  for (byte_t b : raw) EXPECT_EQ(b, 0);
+}
+
 TEST(Buf, CopyConstructor) {
   coinbase::buf_t original(5);
   for (int i = 0; i < 5; ++i) {

@@ -85,31 +85,57 @@ struct key_share_mp_t {
  public:
   /**
    * @specs:
-   * - ec-dkg-spec | EC-DKG-Threshold-MP
+   * - ec-dkg-spec |  EC-DKG-Threshold-MP
    * @notes:
-   * - This access-structure DKG is not optimal in the sense that all n parties need to be connected
-   * throughout, even though only t are active. In practice (and how we work in reality), it makes more sense for the t
-   * parties to run the protocol, and then have the rest separately download the output message. This requires
-   * additional infrastructure beyond what is in the scope of this library (like a PKI for the t parties to
-   * encrypt-and-sign the output messages for the n parties), and therefore we implement this simpler demo DKG here.
-   * In the future, we may add primitives that make it easier to implement a DKG where only a subset of the
-   * parties need to be online.
+   * - The job party names must be exactly the leaves of `ac`.
+   * - `T` must be an authorized subset of those leaves.
+   * - A trusted coordinator must provide every caller with the same ordered job party names, curve, `ac`, and `T`.
+   *   The input-consistency exchange does not establish agreement on `T`; inconsistent values can cause hangs or
+   *   divergent outputs.
    */
-  static error_t dkg_ac(job_mp_t& job, const ecurve_t& curve, buf_t& sid, const crypto::ss::ac_t,
-                        const party_set_t& quorum_party_set, key_share_mp_t& key);
+  static error_t dkg_threshold(job_mp_t& job, const crypto::ss::ac_t& ac, const party_set_t& T, key_share_mp_t& key);
+  static error_t dkg_threshold(job_mp_t& job, const crypto::ss::ac_t& ac, const party_set_t& T, key_share_mp_t& key,
+                               buf_t& sid);
+
   /**
    * @specs:
-   * - ec-dkg-spec | EC-Refresh-Threshold-MP
+   * - ec-dkg-spec |  EC-DKG-Threshold-Refresh-MP
    * @notes:
-   * - See `dkg` for notes.
+   * - The job party names must be exactly the leaves of `new_ac`.
+   * - `T` must be an authorized subset of those leaves.
+   * - `old_key` and `new_key` must refer to distinct objects.
+   * - A trusted coordinator must provide every caller with the same ordered job party names, curve, `new_ac`, `T`, and
+   *   old public key bundle. The input-consistency exchange does not establish agreement on `T`.
    */
-  static error_t refresh_ac(job_mp_t& job, const ecurve_t& curve, buf_t& sid, const crypto::ss::ac_t,
-                            const party_set_t& quorum_party_set, key_share_mp_t& key, key_share_mp_t& new_key);
+  static error_t refresh_threshold(job_mp_t& job, const crypto::ss::ac_t& new_ac, const party_set_t& T,
+                                   const key_share_mp_t& old_key, key_share_mp_t& new_key);
+  static error_t refresh_threshold(job_mp_t& job, const crypto::ss::ac_t& new_ac, const party_set_t& T,
+                                   const key_share_mp_t& old_key, key_share_mp_t& new_key, buf_t& sid);
+  /**
+   * @specs:
+   * - ec-dkg-spec |  EC-DKG-Threshold-Change-Access-Structure-MP
+   * @notes:
+   * - The job party names must be exactly `T` union the leaves of `new_ac`.
+   * - `T` must be an authorized subset of the leaves of `old_ac`.
+   * - `old_key` and `new_key` must refer to distinct objects.
+   * - A trusted coordinator must provide every caller with the same ordered job party names, curve, `old_ac`,
+   *   `new_ac`, `T`, and role-appropriate old public key bundle. The input-consistency exchange does not establish
+   *   agreement on `T`.
+   */
+  static error_t change_ac_threshold(job_mp_t& job, const crypto::ss::ac_t& old_ac, const crypto::ss::ac_t& new_ac,
+                                     const party_set_t& T, const key_share_mp_t& old_key, key_share_mp_t& new_key);
+  static error_t change_ac_threshold(job_mp_t& job, const crypto::ss::ac_t& old_ac, const crypto::ss::ac_t& new_ac,
+                                     const party_set_t& T, const key_share_mp_t& old_key, key_share_mp_t& new_key,
+                                     buf_t& sid);
 
  private:
-  static error_t dkg_or_refresh_ac(job_mp_t& job, const ecurve_t& curve, buf_t& sid, const crypto::ss::ac_t,
-                                   const party_set_t& quorum_party_set, key_share_mp_t& key, key_share_mp_t& new_key,
-                                   bool is_refresh);
+  /**
+   * @specs:
+   * - ec-dkg-spec | EC-DKG-Threshold-Helper-MP
+   */
+  static error_t dkg_threshold_helper(job_mp_t& job, const crypto::ss::ac_t& ac, const crypto::ss::ac_t& ac_new,
+                                      const party_set_t& T, const key_share_mp_t& key, key_share_mp_t& new_key,
+                                      bool is_dkg, buf_t* sid);
 };
 
 }  // namespace coinbase::mpc::eckey

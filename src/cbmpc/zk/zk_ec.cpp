@@ -19,7 +19,6 @@ void uc_dl_t::prove(const ecc_point_t& Q, const bn_t& w, mem_t session_id, uint6
   z.resize(rho);
 
   bn_t z_tag;
-  bn_t q_value = bn_t(q);
   buf_t common_hash;
 
   fischlin_prove(
@@ -46,10 +45,7 @@ void uc_dl_t::prove(const ecc_point_t& Q, const bn_t& w, mem_t session_id, uint6
       },
 
       // response_next
-      [&](int e_tag) {
-        int res = bn_mod_add_fixed_top(z_tag, z_tag, w, q_value);
-        cb_assert(res && "z' = z' + w (mod q) failed");
-      });
+      [&](int e_tag) { q.add_in_place(z_tag, w); });
 }
 
 error_t uc_dl_t::verify(const ecc_point_t& Q, mem_t session_id, uint64_t aux) const {
@@ -98,35 +94,22 @@ error_t uc_dl_t::verify(const ecc_point_t& Q, mem_t session_id, uint64_t aux) co
 
 namespace {
 
-bn_t to_bn(const bn_t& value) { return value; }
-bn_t to_bn(const bn256_t& value) { return static_cast<bn_t>(value); }
-
-void add_mod(bn_t& result, const bn_t& a, const bn_t& b, const mod_t& q) {
-  int res = bn_mod_add_fixed_top(result, a, b, q.value());
-  cb_assert(res && "modular addition failed");
-}
-
-void add_mod(bn256_t& result, const bn256_t& a, const bn256_t& b, const mod_t& q) {
-  MODULO(q) { result = a + b; }
-}
-
-template <typename BN>
 void prove_batch_dl(uc_batch_dl_finite_difference_impl_t& proof, const std::vector<ecc_point_t>& Q,
                     const std::vector<bn_t>& w, mem_t session_id, uint64_t aux) {
   const int n = int(w.size());
-  std::vector<BN> r(proof.params.rho);
+  std::vector<bn_t> r(proof.params.rho);
   const ecurve_t curve = Q[0].get_curve();
   const auto& G = curve.generator();
   const mod_t& q = curve.order();
 
-  std::vector<BN> pw0 = {BN(0)};
-  std::vector<BN> pw1;
+  std::vector<bn_t> pw0 = {bn_t(0)};
+  std::vector<bn_t> pw1;
   for (int j = 0; j < n; j++) {
     cb_assert(q.is_in_range(w[j]) && "w[j] < q");
     if ((j % 2) == 0)
-      pw1.push_back(BN(w[j]));
+      pw1.push_back(bn_t(w[j]));
     else
-      pw0.push_back(BN(w[j]));
+      pw0.push_back(bn_t(w[j]));
   }
 
   const int rho = proof.params.rho;
@@ -135,28 +118,28 @@ void prove_batch_dl(uc_batch_dl_finite_difference_impl_t& proof, const std::vect
   proof.z.resize(rho);
 
   buf_t common_hash;
-  BN ri, z_tag;
+  bn_t ri, z_tag;
 
   const int n_half = (n + 1) / 2;
-  typename uc_batch_dl_finite_difference_impl_t::matrix_sum_impl_t<BN> matrix_sum(n);
-  typename uc_batch_dl_finite_difference_impl_t::vector_sum_impl_t<BN> sum(n, proof.params.t);
+  typename uc_batch_dl_finite_difference_impl_t::matrix_sum_impl_t<bn_t> matrix_sum(n);
+  typename uc_batch_dl_finite_difference_impl_t::vector_sum_impl_t<bn_t> sum(n, proof.params.t);
 
   for (int ei = 0; ei <= n_half; ei++) {
-    const BN ei_value(ei);
-    BN ei_square;
+    const bn_t ei_value(ei);
+    bn_t ei_square;
     MODULO(q) { ei_square = ei_value * ei_value; }
-    const BN alpha = crypto::horner_poly(q, pw0, ei_square);
-    const BN beta = crypto::horner_poly(q, pw1, ei_square);
+    const bn_t alpha = crypto::horner_poly(q, pw0, ei_square);
+    const bn_t beta = crypto::horner_poly(q, pw1, ei_square);
     MODULO(q) {
-      const BN beta_times_ei = beta * ei_value;
+      const bn_t beta_times_ei = beta * ei_value;
       sum[ei] = matrix_sum[ei][0] = alpha + beta_times_ei;
       sum[-ei] = matrix_sum[-ei][0] = alpha - beta_times_ei;
     }
   }
 
   int k = n_half;
-  std::vector<BN>* last = &matrix_sum[n_half];
-  std::vector<BN>* current = &matrix_sum[n_half + 1];
+  std::vector<bn_t>* last = &matrix_sum[n_half];
+  std::vector<bn_t>* current = &matrix_sum[n_half + 1];
 
   for (int i = 1; i <= n; i++) {
     for (int j = n_half - i; j >= -n_half; j--)
@@ -166,7 +149,7 @@ void prove_batch_dl(uc_batch_dl_finite_difference_impl_t& proof, const std::vect
   for (int j = -n_half + 2; j <= n_half; j++) {
     matrix_sum[j][n] = matrix_sum[j - 1][n];
     for (int i = n - 1; i >= n_half - j + 1; i--)
-      add_mod(matrix_sum[j][i], matrix_sum[j - 1][i], matrix_sum[j - 1][i + 1], q);
+      matrix_sum[j][i] = q.add(matrix_sum[j - 1][i], matrix_sum[j - 1][i + 1]);
   }
 
   fischlin_prove(
@@ -174,8 +157,8 @@ void prove_batch_dl(uc_batch_dl_finite_difference_impl_t& proof, const std::vect
       // initialize
       [&]() {
         for (int i = 0; i < rho; i++) {
-          r[i] = BN::rand(q);
-          proof.R[i] = to_bn(r[i]) * G;
+          r[i] = bn_t::rand(q);
+          proof.R[i] = r[i] * G;
         }
         common_hash = crypto::ro::hash_string(G, Q, proof.R, session_id, aux).bitlen(2 * SEC_P_COM);
       },
@@ -196,7 +179,7 @@ void prove_batch_dl(uc_batch_dl_finite_difference_impl_t& proof, const std::vect
       // save
       [&](int i, int try_number) {
         proof.e[i] = try_number - n_half;
-        proof.z[i] = to_bn(z_tag);
+        proof.z[i] = z_tag;
       },
 
       // response_next
@@ -204,12 +187,12 @@ void prove_batch_dl(uc_batch_dl_finite_difference_impl_t& proof, const std::vect
         const int ei = try_number - n_half;
         if (ei > k) {
           current->at(n) = last->at(n);
-          for (int i = n - 1; i >= 0; i--) add_mod(current->at(i), last->at(i), last->at(i + 1), q);
+          for (int i = n - 1; i >= 0; i--) current->at(i) = q.add(last->at(i), last->at(i + 1));
           sum[ei] = current->at(0);
           std::swap(current, last);
           k++;
         }
-        add_mod(z_tag, ri, sum[ei], q);
+        z_tag = q.add(ri, sum[ei]);
       });
 }
 
@@ -228,10 +211,7 @@ void uc_batch_dl_finite_difference_impl_t::prove(const std::vector<ecc_point_t>&
   }
   params.t = params.b + 5;
 
-  if (Q[0].get_curve().order().get_bin_size() == 32)
-    prove_batch_dl<bn256_t>(*this, Q, w, session_id, aux);
-  else
-    prove_batch_dl<bn_t>(*this, Q, w, session_id, aux);
+  prove_batch_dl(*this, Q, w, session_id, aux);
 }
 
 error_t uc_batch_dl_finite_difference_impl_t::verify(const std::vector<ecc_point_t>& Q, mem_t session_id,

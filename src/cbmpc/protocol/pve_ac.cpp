@@ -1,3 +1,5 @@
+#include <climits>
+
 #include <cbmpc/internal/protocol/pve_ac.h>
 
 using namespace coinbase::crypto;
@@ -7,17 +9,33 @@ namespace coinbase::mpc {
 static const int pve_ac_seed_size = coinbase::bits_to_bytes(SEC_P_COM);
 static const int pve_ac_seed_pair_size = 2 * pve_ac_seed_size;
 
-static buf_t batch_to_bin(ecurve_t curve, const std::vector<bn_t>& x) {
+// Also protect full/internal API callers, which may bypass the public batch checks.
+static error_t batch_byte_size(ecurve_t curve, size_t count, int& bytes) {
+  if (count == 0) return coinbase::error(E_BADARG, "batch_count must be positive");
+  if (count > coinbase::converter_t::MAX_CONTAINER_ELEMENTS) return coinbase::error(E_RANGE, "batch too large");
+  if (!curve.valid()) return coinbase::error(E_BADARG, "invalid curve");
+  const int width = curve.size();
+  if (width <= 0 || count > static_cast<size_t>(INT_MAX / width))
+    return coinbase::error(E_RANGE, "batch byte size overflow");
+  bytes = static_cast<int>(count) * width;
+  return SUCCESS;
+}
+
+static error_t batch_to_bin(ecurve_t curve, const std::vector<bn_t>& x, buf_t& bin) {
+  int bytes = 0;
+  if (const error_t rv = batch_byte_size(curve, x.size(), bytes)) return rv;
   int batch_size = int(x.size());
   int curve_size = curve.size();
-  buf_t bin(batch_size * curve_size);
+  bin.resize(bytes);
   for (int j = 0; j < batch_size; j++) x[j].to_bin(bin.range(j * curve_size, curve_size));
-  return bin;
+  return SUCCESS;
 }
 
 static error_t batch_from_bin(ecurve_t curve, int batch_size, mem_t bin, std::vector<bn_t>& x) {
+  int bytes = 0;
+  if (const error_t rv = batch_byte_size(curve, batch_size, bytes)) return rv;
   int curve_size = curve.size();
-  if (bin.size != batch_size * curve_size) return coinbase::error(E_CRYPTO);
+  if (bin.size != bytes) return coinbase::error(E_CRYPTO);
   x.resize(batch_size);
   for (int j = 0; j < batch_size; j++) x[j] = bn_t::from_bin(bin.range(j * curve_size, curve_size));
   return SUCCESS;
@@ -79,6 +97,8 @@ error_t ec_pve_ac_t::encrypt_row1(const pve_base_pke_i& base_pke, const ss::ac_t
 error_t ec_pve_ac_t::encrypt(const pve_base_pke_i& base_pke, const ss::ac_t& ac, const pks_t& ac_pks, mem_t label,
                              ecurve_t curve, const std::vector<bn_t>& _x) {
   error_t rv = UNINITIALIZED_ERROR;
+  int batch_bytes = 0;
+  if (rv = batch_byte_size(curve, _x.size(), batch_bytes)) return rv;
   int batch_size = int(_x.size());
   const auto& G = curve.generator();
   const mod_t& q = curve.order();
@@ -117,7 +137,7 @@ error_t ec_pve_ac_t::encrypt(const pve_base_pke_i& base_pke, const ss::ac_t& ac,
     for (int j = 0; j < batch_size; j++) MODULO(q) x1[j] = x[j] - x0[j];
 
     row_t& row = rows[i];
-    row.x_bin = batch_to_bin(curve, x1);
+    if (rv = batch_to_bin(curve, x1, row.x_bin)) return rv;
     if (rv = encrypt_row1(base_pke, ac, ac_pks, L, curve, r1[i], row.x_bin, c1[i], quorum_c1[i])) return rv;
 
     for (int j = 0; j < batch_size; j++) {
@@ -141,10 +161,13 @@ error_t ec_pve_ac_t::encrypt(const pve_base_pke_i& base_pke, const ss::ac_t& ac,
 error_t ec_pve_ac_t::verify(const pve_base_pke_i& base_pke, const ss::ac_t& ac, const pks_t& ac_pks,
                             const std::vector<ecc_point_t>& Q, mem_t label) const {
   error_t rv = UNINITIALIZED_ERROR;
+  if (Q.empty()) return coinbase::error(E_BADARG);
+  if (Q.size() > coinbase::converter_t::MAX_CONTAINER_ELEMENTS) return coinbase::error(E_RANGE, "batch too large");
   int batch_size = int(Q.size());
-  if (batch_size == 0) return coinbase::error(E_BADARG);
 
   ecurve_t curve = Q[0].get_curve();
+  int batch_bytes = 0;
+  if (rv = batch_byte_size(curve, Q.size(), batch_bytes)) return rv;
   const auto& G = curve.generator();
   if (Q.size() != this->Q.size()) return coinbase::error(E_CRYPTO);
   for (int i = 0; i < batch_size; i++) {
@@ -240,6 +263,8 @@ error_t ec_pve_ac_t::aggregate_to_restore_row(const pve_base_pke_i& base_pke, co
   error_t rv = UNINITIALIZED_ERROR;
   if (row_index < 0 || row_index >= kappa) return coinbase::error(E_RANGE);
   if (Q.empty()) return coinbase::error(E_BADARG);
+  int batch_bytes = 0;
+  if (rv = batch_byte_size(Q[0].get_curve(), Q.size(), batch_bytes)) return rv;
 
   if (!skip_verify) {
     if (all_ac_pks.empty()) {
@@ -281,7 +306,7 @@ error_t ec_pve_ac_t::aggregate_to_restore_row(const pve_base_pke_i& base_pke, co
     seed = row.r.take(pve_ac_seed_size);
   }
 
-  if (x_bin.size != batch_size * curve_size) return coinbase::error(E_CRYPTO);
+  if (x_bin.size != batch_bytes) return coinbase::error(E_CRYPTO);
   if (seed.size != pve_ac_seed_size) return coinbase::error(E_CRYPTO);
   crypto::drbg_aes_ctr_t drbg(seed);
   x.resize(batch_size);
