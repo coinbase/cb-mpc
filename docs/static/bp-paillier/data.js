@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1788189786638,
+  "lastUpdate": 1797424714983,
   "repoUrl": "https://github.com/coinbase/cb-mpc",
   "entries": {
     "Benchmark": [
@@ -2904,6 +2904,72 @@ window.BENCHMARK_DATA = {
             "value": 6220.546982302168,
             "unit": "us/iter",
             "extra": "iterations: 113\ncpu: 6220.1386460177055 us\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "yihsiuc@pm.me",
+            "name": "Yi-Hsiu Chen",
+            "username": "hsiuhsiu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08420400664f55b9f66ff98166db7fd9a4ebf015",
+          "message": "chore: release v0.3.0 (#139)",
+          "timestamp": "2026-12-16T04:01:21-08:00",
+          "tree_id": "71e81559fb80b1fa95e28775974d15ea3ef83a64",
+          "url": "https://github.com/coinbase/cb-mpc/commit/08420400664f55b9f66ff98166db7fd9a4ebf015"
+        },
+        "date": 1797424714372,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "BP/Paillier/Gen",
+            "value": 43620.41357894429,
+            "unit": "us/iter",
+            "extra": "iterations: 19\ncpu: 43614.382000000005 us\nthreads: 1"
+          },
+          {
+            "name": "BP/Paillier/Enc",
+            "value": 3596.046625640762,
+            "unit": "us/iter",
+            "extra": "iterations: 195\ncpu: 3595.7264461538466 us\nthreads: 1"
+          },
+          {
+            "name": "BP/Paillier/Pub-Enc",
+            "value": 6884.720663366703,
+            "unit": "us/iter",
+            "extra": "iterations: 101\ncpu: 6883.760742574256 us\nthreads: 1"
+          },
+          {
+            "name": "BP/Paillier/Dec",
+            "value": 3664.185594737702,
+            "unit": "us/iter",
+            "extra": "iterations: 190\ncpu: 3663.991763157895 us\nthreads: 1"
+          },
+          {
+            "name": "BP/Paillier/Add",
+            "value": 9.297540360835683,
+            "unit": "us/iter",
+            "extra": "iterations: 76101\ncpu: 9.296361269891337 us\nthreads: 1"
+          },
+          {
+            "name": "BP/Paillier/Add-Scalar",
+            "value": 11.077716876820451,
+            "unit": "us/iter",
+            "extra": "iterations: 63128\ncpu: 11.076875285134967 us\nthreads: 1"
+          },
+          {
+            "name": "BP/Paillier/Mul-Scalar",
+            "value": 6740.944725490908,
+            "unit": "us/iter",
+            "extra": "iterations: 102\ncpu: 6740.125372549021 us\nthreads: 1"
           }
         ]
       }
