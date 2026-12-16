@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1788189776706,
+  "lastUpdate": 1797424703153,
   "repoUrl": "https://github.com/coinbase/cb-mpc",
   "entries": {
     "Benchmark": [
@@ -5280,6 +5280,126 @@ window.BENCHMARK_DATA = {
             "value": 1458.7505530148055,
             "unit": "us/iter",
             "extra": "iterations: 481\ncpu: 1458.6930810810986 us\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "yihsiuc@pm.me",
+            "name": "Yi-Hsiu Chen",
+            "username": "hsiuhsiu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08420400664f55b9f66ff98166db7fd9a4ebf015",
+          "message": "chore: release v0.3.0 (#139)",
+          "timestamp": "2026-12-16T04:01:21-08:00",
+          "tree_id": "71e81559fb80b1fa95e28775974d15ea3ef83a64",
+          "url": "https://github.com/coinbase/cb-mpc/commit/08420400664f55b9f66ff98166db7fd9a4ebf015"
+        },
+        "date": 1797424701282,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "Core/BN/ModAdd/256",
+            "value": 0.006096444547704888,
+            "unit": "us/iter",
+            "extra": "iterations: 117209954\ncpu: 0.006095376054835752 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModAdd/4096",
+            "value": 0.37365011403235543,
+            "unit": "us/iter",
+            "extra": "iterations: 1867014\ncpu: 0.37361607090252136 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModSubtract/256",
+            "value": 0.005451492768345293,
+            "unit": "us/iter",
+            "extra": "iterations: 128705067\ncpu: 0.005450768733137752 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModSubtract/4096",
+            "value": 0.4645069222011842,
+            "unit": "us/iter",
+            "extra": "iterations: 1523865\ncpu: 0.464459643734845 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModMultiply/256",
+            "value": 0.02551480365784198,
+            "unit": "us/iter",
+            "extra": "iterations: 27474257\ncpu: 0.025511298958876303 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModMultiply/4096",
+            "value": 8.872372321085944,
+            "unit": "us/iter",
+            "extra": "iterations: 78110\ncpu: 8.87156060683652 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModExponentiate/256",
+            "value": 11.723687841049097,
+            "unit": "us/iter",
+            "extra": "iterations: 59742\ncpu: 11.722321231294565 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModExponentiate/4096",
+            "value": 13116.981132073324,
+            "unit": "us/iter",
+            "extra": "iterations: 53\ncpu: 13116.343094339616 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModInvert/256",
+            "value": 2.882450021458797,
+            "unit": "us/iter",
+            "extra": "iterations: 242324\ncpu: 2.8822632137138715 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/ModInvert/4096",
+            "value": 228.19964100898997,
+            "unit": "us/iter",
+            "extra": "iterations: 3092\ncpu: 228.18517884864158 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/GCD/256",
+            "value": 19.99942979299219,
+            "unit": "us/iter",
+            "extra": "iterations: 36955\ncpu: 19.998351183872284 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/GCD/4096",
+            "value": 1212.0744611397224,
+            "unit": "us/iter",
+            "extra": "iterations: 579\ncpu: 1211.9478773747826 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/GCD-RSA-Modulus/256",
+            "value": 18.922651907781983,
+            "unit": "us/iter",
+            "extra": "iterations: 37085\ncpu: 18.920549710125393 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/GCD-RSA-Modulus/4096",
+            "value": 1217.9629312169639,
+            "unit": "us/iter",
+            "extra": "iterations: 567\ncpu: 1217.8695432098734 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/GCD-Batch(16)RSA-Modulus/256",
+            "value": 19.363138286317017,
+            "unit": "us/iter",
+            "extra": "iterations: 35911\ncpu: 19.361591852078757 us\nthreads: 1"
+          },
+          {
+            "name": "Core/BN/GCD-Batch(16)RSA-Modulus/4096",
+            "value": 1369.7997784200052,
+            "unit": "us/iter",
+            "extra": "iterations: 519\ncpu: 1369.6641849710998 us\nthreads: 1"
           }
         ]
       }
