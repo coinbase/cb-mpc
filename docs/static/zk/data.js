@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1788189789284,
+  "lastUpdate": 1797424718228,
   "repoUrl": "https://github.com/coinbase/cb-mpc",
   "entries": {
     "Benchmark": [
@@ -19944,6 +19944,444 @@ window.BENCHMARK_DATA = {
             "value": 220613.69400004577,
             "unit": "us/iter",
             "extra": "iterations: 3\ncpu: 220593.07999999568 us\nthreads: 1"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "yihsiuc@pm.me",
+            "name": "Yi-Hsiu Chen",
+            "username": "hsiuhsiu"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "08420400664f55b9f66ff98166db7fd9a4ebf015",
+          "message": "chore: release v0.3.0 (#139)",
+          "timestamp": "2026-12-16T04:01:21-08:00",
+          "tree_id": "71e81559fb80b1fa95e28775974d15ea3ef83a64",
+          "url": "https://github.com/coinbase/cb-mpc/commit/08420400664f55b9f66ff98166db7fd9a4ebf015"
+        },
+        "date": 1797424717606,
+        "tool": "googlecpp",
+        "benches": [
+          {
+            "name": "ZK/Batch-DL/Prover/3/1",
+            "value": 810.7332130383794,
+            "unit": "us/iter",
+            "extra": "iterations: 859\ncpu: 810.6780139697323 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Prover/4/1",
+            "value": 913.1333830065558,
+            "unit": "us/iter",
+            "extra": "iterations: 765\ncpu: 913.0687633986929 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Prover/3/4",
+            "value": 1031.2472074073648,
+            "unit": "us/iter",
+            "extra": "iterations: 675\ncpu: 1031.1867466666667 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Prover/4/4",
+            "value": 1139.1479642276042,
+            "unit": "us/iter",
+            "extra": "iterations: 615\ncpu: 1139.0651674796743 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Prover/3/16",
+            "value": 2436.7719275868035,
+            "unit": "us/iter",
+            "extra": "iterations: 290\ncpu: 2436.47658275862 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Prover/4/16",
+            "value": 2574.6547078653566,
+            "unit": "us/iter",
+            "extra": "iterations: 267\ncpu: 2574.4676853932574 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Prover/3/64",
+            "value": 6841.516752380509,
+            "unit": "us/iter",
+            "extra": "iterations: 105\ncpu: 6840.348523809528 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Prover/4/64",
+            "value": 7106.700357142899,
+            "unit": "us/iter",
+            "extra": "iterations: 98\ncpu: 7106.298704081631 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/3/1",
+            "value": 813.4173097142983,
+            "unit": "us/iter",
+            "extra": "iterations: 875\ncpu: 813.3696228571421 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/4/1",
+            "value": 1552.995191110919,
+            "unit": "us/iter",
+            "extra": "iterations: 450\ncpu: 1552.8157199999982 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/3/4",
+            "value": 1009.0111488765937,
+            "unit": "us/iter",
+            "extra": "iterations: 712\ncpu: 1008.9320702247197 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/4/4",
+            "value": 1863.4700427805594,
+            "unit": "us/iter",
+            "extra": "iterations: 374\ncpu: 1863.2158208556127 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/3/16",
+            "value": 1984.1728642662868,
+            "unit": "us/iter",
+            "extra": "iterations: 361\ncpu: 1984.0267700830993 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/4/16",
+            "value": 3363.236895733866,
+            "unit": "us/iter",
+            "extra": "iterations: 211\ncpu: 3362.8522701421807 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/3/64",
+            "value": 10357.18288000074,
+            "unit": "us/iter",
+            "extra": "iterations: 75\ncpu: 10356.424826666667 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/Batch-DL/Verify/4/64",
+            "value": 13714.296860002833,
+            "unit": "us/iter",
+            "extra": "iterations: 50\ncpu: 13712.627519999998 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ValidPaillier-Int/V1",
+            "value": 0.46895197843178693,
+            "unit": "us/iter",
+            "extra": "iterations: 1526689\ncpu: 0.4689039431082562 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ValidPaillier-Int/P2",
+            "value": 7300.1519684208015,
+            "unit": "us/iter",
+            "extra": "iterations: 95\ncpu: 7299.435431578909 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ValidPaillier-Int/Verify",
+            "value": 7534.350247311443,
+            "unit": "us/iter",
+            "extra": "iterations: 93\ncpu: 7533.525752688179 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/TwoPaillierEqual-Int/P1",
+            "value": 29256.98570833409,
+            "unit": "us/iter",
+            "extra": "iterations: 24\ncpu: 29253.95254166663 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/TwoPaillierEqual-Int/V2",
+            "value": 0.5086854268739475,
+            "unit": "us/iter",
+            "extra": "iterations: 1378112\ncpu: 0.5086557006977629 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/TwoPaillierEqual-Int/P3",
+            "value": 581.6329631751049,
+            "unit": "us/iter",
+            "extra": "iterations: 1222\ncpu: 581.5942806873949 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/TwoPaillierEqual-Int/Verify",
+            "value": 61773.69229999385,
+            "unit": "us/iter",
+            "extra": "iterations: 10\ncpu: 61765.890799999564 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/P1/3",
+            "value": 106499.32557141385,
+            "unit": "us/iter",
+            "extra": "iterations: 7\ncpu: 106491.55857142845 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/P1/4",
+            "value": 105561.08085711456,
+            "unit": "us/iter",
+            "extra": "iterations: 7\ncpu: 105550.29285714365 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/V2/3",
+            "value": 0.4694826515808566,
+            "unit": "us/iter",
+            "extra": "iterations: 1491548\ncpu: 0.4694372517679564 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/V2/4",
+            "value": 0.4773681586759702,
+            "unit": "us/iter",
+            "extra": "iterations: 1488016\ncpu: 0.47731519755163276 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/P3/3",
+            "value": 6.015975030182194,
+            "unit": "us/iter",
+            "extra": "iterations: 133361\ncpu: 6.01536207736895 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/P3/4",
+            "value": 5.757986592223077,
+            "unit": "us/iter",
+            "extra": "iterations: 147228\ncpu: 5.757526869888899 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/Verify/3",
+            "value": 5.319539590000204,
+            "unit": "us/iter",
+            "extra": "iterations: 100000\ncpu: 5.319009739999956 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersenInt/Verify/4",
+            "value": 4.81806376535217,
+            "unit": "us/iter",
+            "extra": "iterations: 126793\ncpu: 4.81772865221278 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/P1/3",
+            "value": 16566.945571434015,
+            "unit": "us/iter",
+            "extra": "iterations: 42\ncpu: 16565.469666666726 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/P1/4",
+            "value": 16693.134333330643,
+            "unit": "us/iter",
+            "extra": "iterations: 42\ncpu: 16691.6462619049 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/V2/3",
+            "value": 0.5228357871246936,
+            "unit": "us/iter",
+            "extra": "iterations: 1347099\ncpu: 0.522783470257184 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/V2/4",
+            "value": 0.5017093018409685,
+            "unit": "us/iter",
+            "extra": "iterations: 1367611\ncpu: 0.5016774704210305 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/P3/3",
+            "value": 283.671230831125,
+            "unit": "us/iter",
+            "extra": "iterations: 2491\ncpu: 283.64958169409533 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/P3/4",
+            "value": 282.00325264806355,
+            "unit": "us/iter",
+            "extra": "iterations: 2549\ncpu: 281.9820878776079 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/Verifier/3",
+            "value": 34574.52476190849,
+            "unit": "us/iter",
+            "extra": "iterations: 21\ncpu: 34570.58952380976 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq-Int/Verifier/4",
+            "value": 35184.26719999752,
+            "unit": "us/iter",
+            "extra": "iterations: 20\ncpu: 35181.76494999921 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/DL/Prover/3",
+            "value": 594.3187907582468,
+            "unit": "us/iter",
+            "extra": "iterations: 1147\ncpu: 594.2632188317368 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/DL/Prover/4",
+            "value": 667.9668205372147,
+            "unit": "us/iter",
+            "extra": "iterations: 1042\ncpu: 667.8902015354988 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/DL/Verify/3",
+            "value": 495.69762812293953,
+            "unit": "us/iter",
+            "extra": "iterations: 1401\ncpu: 495.6435653104751 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/DL/Verify/4",
+            "value": 2361.9881107374536,
+            "unit": "us/iter",
+            "extra": "iterations: 298\ncpu: 2361.7537181208654 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/DH/Prove/3",
+            "value": 50.743289553098926,
+            "unit": "us/iter",
+            "extra": "iterations: 13583\ncpu: 50.73842104100674 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/DH/Verify/3",
+            "value": 90.10438954449245,
+            "unit": "us/iter",
+            "extra": "iterations: 7881\ncpu: 90.09725517066423 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ElGamalCom/Prover/3",
+            "value": 1764.0455216285254,
+            "unit": "us/iter",
+            "extra": "iterations: 393\ncpu: 1763.9170992366192 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ElGamalCom/Verify/3",
+            "value": 707.9489040002045,
+            "unit": "us/iter",
+            "extra": "iterations: 1000\ncpu: 707.8963650000105 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ElGamalPubShareEqual/Prover/3",
+            "value": 51.628715602406764,
+            "unit": "us/iter",
+            "extra": "iterations: 13562\ncpu: 51.62313685297208 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ElGamalPubShareEqual/Verify/3",
+            "value": 92.60142090908347,
+            "unit": "us/iter",
+            "extra": "iterations: 7700\ncpu: 92.59251207792035 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ElGamalComMult/Prover/3",
+            "value": 175.84765928046508,
+            "unit": "us/iter",
+            "extra": "iterations: 3836\ncpu: 175.83538216892404 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ElGamalComMult/Verify/3",
+            "value": 226.11551045350677,
+            "unit": "us/iter",
+            "extra": "iterations: 3109\ncpu: 226.09525410099135 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/UCElGamalComMultPrivScalar/Prover/3",
+            "value": 2905.6221934155133,
+            "unit": "us/iter",
+            "extra": "iterations: 243\ncpu: 2905.36783127569 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/UCElGamalComMultPrivScalar/Verify/3",
+            "value": 655.6257618168436,
+            "unit": "us/iter",
+            "extra": "iterations: 1079\ncpu: 655.5658285449597 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ValidPaillier/Prover",
+            "value": 17007.311249994927,
+            "unit": "us/iter",
+            "extra": "iterations: 40\ncpu: 17006.344949999886 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/ValidPaillier/Verify",
+            "value": 17366.878450002332,
+            "unit": "us/iter",
+            "extra": "iterations: 40\ncpu: 17365.331700000297 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierZero/Prover",
+            "value": 73315.39444445905,
+            "unit": "us/iter",
+            "extra": "iterations: 9\ncpu: 73308.17433333438 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierZero/Verify",
+            "value": 69469.08810000423,
+            "unit": "us/iter",
+            "extra": "iterations: 10\ncpu: 69462.75619999938 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/TwoPaillierEqual/Prover",
+            "value": 70598.10249998009,
+            "unit": "us/iter",
+            "extra": "iterations: 10\ncpu: 70591.48280000045 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/TwoPaillierEqual/Verify",
+            "value": 144448.53260001764,
+            "unit": "us/iter",
+            "extra": "iterations: 5\ncpu: 144434.04799999372 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersen/Prover/3",
+            "value": 254508.72366673138,
+            "unit": "us/iter",
+            "extra": "iterations: 3\ncpu: 254492.77699999584 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/RangePedersen/Verify/3",
+            "value": 13354.57269811432,
+            "unit": "us/iter",
+            "extra": "iterations: 53\ncpu: 13352.924566037953 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq/Prover/3",
+            "value": 37837.24805263869,
+            "unit": "us/iter",
+            "extra": "iterations: 19\ncpu: 37833.74073684268 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierPedersenEq/Verify/3",
+            "value": 78181.63988890269,
+            "unit": "us/iter",
+            "extra": "iterations: 9\ncpu: 78171.81388888786 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierRangeExpSlack/Prover/3",
+            "value": 296813.2529999821,
+            "unit": "us/iter",
+            "extra": "iterations: 2\ncpu: 296783.3035000069 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PaillierRangeExpSlack/Verify/3",
+            "value": 94460.01899998788,
+            "unit": "us/iter",
+            "extra": "iterations: 7\ncpu: 94451.98171428208 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PDL/Prover",
+            "value": 306120.27200004377,
+            "unit": "us/iter",
+            "extra": "iterations: 2\ncpu: 306090.9280000033 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/PDL/Verify",
+            "value": 102059.01771431464,
+            "unit": "us/iter",
+            "extra": "iterations: 7\ncpu: 102051.75014285876 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/UnknownOrderDL/Prove",
+            "value": 225070.6416666617,
+            "unit": "us/iter",
+            "extra": "iterations: 3\ncpu: 225050.40100001378 us\nthreads: 1"
+          },
+          {
+            "name": "ZK/UnknownOrderDL/Verify",
+            "value": 231450.40999997946,
+            "unit": "us/iter",
+            "extra": "iterations: 3\ncpu: 231425.64933332705 us\nthreads: 1"
           }
         ]
       }
